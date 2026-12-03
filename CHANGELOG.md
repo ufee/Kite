@@ -1,5 +1,13 @@
 # Changelog
 
+## v26.12
+
+Groups you can work with, not just look at.
+
+- The server count on a group turns into **+** on hover: the new server goes straight into that group.
+- Drag a group by its header to reorder it; the order is kept across restarts.
+- Right-click a group: **Add server**, **Collapse group** / **Expand group**.
+
 ## v26.11.2
 
 Import from the empty server list.
