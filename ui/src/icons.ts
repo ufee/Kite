@@ -9,6 +9,7 @@ export const ICONS: Record<string, string> = {
   drive: '<rect x="3" y="13" width="18" height="7" rx="1.5"/><path d="M5 13 7.5 5h9l2.5 8M16.5 16.5h.01"/>',
   server: '<rect x="4" y="4" width="16" height="7" rx="1.5"/><rect x="4" y="13" width="16" height="7" rx="1.5"/><path d="M8 7.5h.01M8 16.5h.01"/>',
   chev: '<path d="m7 10 5 5 5-5"/>',
+  chevUp: '<path d="m7 14 5-5 5 5"/>',
   up: '<path d="M12 19V5M6 11l6-6 6 6"/>',
   link: '<path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1"/><path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/>',
   back: '<path d="M19 12H5M11 6l-6 6 6 6"/>',

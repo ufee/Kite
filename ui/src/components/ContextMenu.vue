@@ -112,7 +112,7 @@ function copyHost() {
       <!-- A search shows every group open: the collapse would look like nothing happened. -->
       <template v-if="!ui.search">
         <div class="sep"></div>
-        <button class="mi" @click="act(() => toggleGroup(d.name))"><span class="mi-check"><Icon n="chev" s="s" class="faint" /></span>{{ tr(ui.closed[d.name] ? 'Развернуть группу' : 'Свернуть группу') }}</button>
+        <button class="mi" @click="act(() => toggleGroup(d.name))"><span class="mi-check"><Icon :n="ui.closed[d.name] ? 'chev' : 'chevUp'" s="s" class="faint" /></span>{{ tr(ui.closed[d.name] ? 'Развернуть группу' : 'Свернуть группу') }}</button>
       </template>
     </template>
 
