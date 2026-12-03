@@ -14,7 +14,7 @@ export const EN: Record<string, string> = {
   'Свернуть': 'Minimize', 'Развернуть': 'Maximize', 'Закрыть': 'Close',
   'Серверы': 'Servers', 'Сервер': 'Server', 'Добавить сервер': 'Add server', 'Серверов пока нет': 'No servers yet', 'Добавь первый, чтобы подключиться': 'Add the first one to connect', 'Сортировка и группы': 'Sort and groups', 'Новый сервер': 'New server',
   'Этот ПК': 'This PC', 'ПК': 'PC', 'Ctrl+щелчок: в другой панели': 'Ctrl+click: open in the other pane',
-  'Развернуть группу': 'Expand group', 'Свернуть группу': 'Collapse group',
+  'Развернуть группу': 'Expand group', 'Свернуть группу': 'Collapse group', 'Добавить сервер в «{g}»': 'Add a server to “{g}”', 'Не удалось сохранить порядок групп': 'Could not save the group order',
   'Подключено: {n}': 'Connected: {n}', 'Терминал': 'Terminal', 'Ничего не найдено': 'Nothing found',
   'Импорт и экспорт': 'Import and export', 'Настройки': 'Settings', 'Поиск серверов': 'Find servers',
   'Изменить ширину · двойной щелчок: свернуть': 'Resize · double-click: collapse',

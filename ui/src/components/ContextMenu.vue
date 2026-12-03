@@ -6,7 +6,7 @@ import { copyText } from '../util/format';
 import { isLocal } from '../util/paths';
 import { ui } from '../state/prefs';
 import { act, menu, toast } from '../state/overlay';
-import { collapseAllGroups, disconnect, recent, srvBy, srvState } from '../state/servers';
+import { collapseAllGroups, disconnect, recent, srvBy, srvState, toggleGroup } from '../state/servers';
 import {
   COLS, copyEntryPath, copyTo, inDrives, isText, newFolder, openChmod, openFile, openRow, panes, pickDest, refresh, removeSel, rowByName, setSource, startRename,
 } from '../state/panes';
@@ -105,6 +105,15 @@ function copyHost() {
       <button v-if="srvState(menuSrv.id) === 'live'" class="mi" @click="act(() => disconnect(menuSrv!.id))"><span class="mi-check"></span>{{ tr('Отключиться') }}</button>
       <div class="sep"></div>
       <button class="mi danger" @click="act(() => deleteServer(menuSrv!.id))"><span class="mi-check"></span>{{ tr('Удалить из списка') }}</button>
+    </template>
+
+    <template v-else-if="menu.key === 'grp'">
+      <button class="mi" @click="act(() => openServer(null, false, d.name))"><span class="mi-check"><Icon n="plus" s="s" class="faint" /></span>{{ tr('Добавить сервер') }}</button>
+      <!-- A search shows every group open: the collapse would look like nothing happened. -->
+      <template v-if="!ui.search">
+        <div class="sep"></div>
+        <button class="mi" @click="act(() => toggleGroup(d.name))"><span class="mi-check"><Icon n="chev" s="s" class="faint" /></span>{{ tr(ui.closed[d.name] ? 'Развернуть группу' : 'Свернуть группу') }}</button>
+      </template>
     </template>
 
     <template v-else-if="menu.key === 'sort'">

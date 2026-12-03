@@ -72,7 +72,7 @@ export const choiceBox = (title: string, text: string, ok: string, alt: string) 
   ask<'ok' | 'alt'>('confirm', { title: tr(title), text: tr(text), ok: tr(ok), alt: tr(alt) });
 
 /* ---------- Menus ---------- */
-export type MenuKey = 'src' | 'user' | 'cols' | 'row' | 'blank' | 'srv' | 'sort';
+export type MenuKey = 'src' | 'user' | 'cols' | 'row' | 'blank' | 'srv' | 'grp' | 'sort';
 export const menu = reactive({ key: null as MenuKey | null, x: 0, y: 0, data: {} as Record<string, any>, id: '', ready: false });
 let lastClosed = { key: '', t: 0 };
 

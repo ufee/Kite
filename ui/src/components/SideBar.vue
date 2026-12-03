@@ -4,7 +4,7 @@ import type { ServerId } from '../backend';
 import { lang, tr } from '../i18n';
 import { ui } from '../state/prefs';
 import { openMenu } from '../state/overlay';
-import { servers, sideGroups, srvState, srvTitle, toggleGroup } from '../state/servers';
+import { groupNames, moveGroup, servers, sideGroups, srvState, srvTitle, toggleGroup } from '../state/servers';
 import { other, paneFor, panes, setSource } from '../state/panes';
 import { openTerm } from '../state/terms';
 import { sideWidth, startSideDrag, toggleSide } from '../state/layout';
@@ -26,6 +26,45 @@ function sideKey(ev: KeyboardEvent) {
     const s = sideGroups.value.flatMap(g => g.items)[0];
     if (s) { pickServer(s.id); ui.search = ''; el.blur(); }
   } else if (ev.key === 'Escape') { ui.search = ''; el.blur(); }
+}
+
+/* Groups: a "+" takes the count's place on hover, the header drags the group to a new place.
+   A search filters the list, so the order means nothing while one is on: no dragging then. */
+const dragFrom = ref<string | null>(null);
+const dropTo = ref<{ name: string; after: boolean } | null>(null);
+const grpClass = (name: string) => {
+  const to = dropTo.value;
+  return { dragging: dragFrom.value === name, 'drop-line': to?.name === name, 'to-after': to?.name === name && to.after };
+};
+function grpDragStart(name: string, ev: DragEvent) {
+  if (ui.search) { ev.preventDefault(); return; }
+  dragFrom.value = name;
+  ev.dataTransfer?.setData('text/plain', name);
+  if (ev.dataTransfer) ev.dataTransfer.effectAllowed = 'move';
+}
+function grpDragOver(name: string, ev: DragEvent) {
+  if (!dragFrom.value || dragFrom.value === name) { dropTo.value = null; return; }
+  ev.preventDefault();
+  if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'move';
+  // Above the header goes before the group, anywhere below it goes after the whole group.
+  const head = (ev.currentTarget as HTMLElement).querySelector('.grp')!.getBoundingClientRect();
+  dropTo.value = { name, after: ev.clientY > head.bottom };
+}
+function grpDragLeave(ev: DragEvent) {
+  if (!(ev.currentTarget as HTMLElement).contains(ev.relatedTarget as Node)) dropTo.value = null;
+}
+function grpDrop() {
+  const from = dragFrom.value, to = dropTo.value;
+  grpDragEnd();
+  if (!from || !to || from === to.name) return;
+  // The place to put it before: the target itself, or the next group when dropped below it.
+  const rest = groupNames().filter(n => n !== from);
+  const before = to.after ? rest[rest.indexOf(to.name) + 1] ?? null : to.name;
+  moveGroup(from, before);
+}
+function grpDragEnd() {
+  dragFrom.value = null;
+  dropTo.value = null;
 }
 
 /* The search placeholder disappears before it would be cut: a clipped word reads worse than none. */
@@ -130,21 +169,28 @@ function startThumbDrag(e: MouseEvent) {
       </div>
       <div v-else :ref="listRef" class="side-list scroll" @scroll.passive="showThumb">
         <template v-for="g in sideGroups" :key="g.name">
-          <button class="grp" :class="{ closed: g.closed }" :title="tr(g.closed ? 'Развернуть группу' : 'Свернуть группу')" @click="toggleGroup(g.name)">
-            <Icon n="chev" s="xs" class="chev" /><span class="grp-name">{{ g.name }}</span>
-            <span class="grp-count"><span v-if="g.closed && g.live" class="live" :title="tr('Подключено: {n}', { n: g.live })"></span>{{ ui.search ? g.items.length : g.total }}</span>
-          </button>
-          <div class="grp-body" :class="{ closed: g.closed }"><div>
-            <div v-for="s in g.items" :key="s.id" class="srv-wrap">
-              <button class="srv" :class="{ on: panes[ui.focus].src === s.id, open: paneMarks(s.id).length }" :title="srvTitle(s) + '\n' + tr('Ctrl+щелчок: в другой панели')"
-                      :tabindex="g.closed ? -1 : 0" @click="pickServer(s.id, $event)" @contextmenu.prevent="openMenu('srv', $event, { id: s.id })">
-                <span class="lead"><span class="dot" :class="srvState(s.id)"></span></span>
-                <span class="srv-name">{{ s.code }}</span>
-                <span class="srv-marks"><Icon v-for="k in paneMarks(s.id)" :key="k" :n="k === 0 ? 'pl' : 'pr'" s="s" :class="{ on: k === ui.focus }" /></span>
+          <div class="grp-wrap" :class="grpClass(g.name)"
+               @dragover="grpDragOver(g.name, $event)" @dragleave="grpDragLeave" @drop.prevent="grpDrop">
+            <div class="grp-head" @contextmenu.prevent="openMenu('grp', $event, { name: g.name })">
+              <button class="grp" :class="{ closed: g.closed }" :title="tr(g.closed ? 'Развернуть группу' : 'Свернуть группу')" :draggable="!ui.search"
+                      @click="toggleGroup(g.name)" @dragstart="grpDragStart(g.name, $event)" @dragend="grpDragEnd">
+                <Icon n="chev" s="xs" class="chev" /><span class="grp-name">{{ g.name }}</span>
+                <span class="grp-count"><span v-if="g.closed && g.live" class="live" :title="tr('Подключено: {n}', { n: g.live })"></span>{{ ui.search ? g.items.length : g.total }}</span>
               </button>
-              <button class="ibtn srv-term" :title="tr('Терминал') + ' ' + s.defaultUser + '@' + s.code" :tabindex="g.closed ? -1 : 0" @click="openTerm(s.id)"><Icon n="term" s="s" /></button>
+              <button class="ibtn grp-add" :title="tr('Добавить сервер в «{g}»', { g: g.name })" @click="openServer(null, false, g.name)"><Icon n="plus" s="s" /></button>
             </div>
-          </div></div>
+            <div class="grp-body" :class="{ closed: g.closed }"><div>
+              <div v-for="s in g.items" :key="s.id" class="srv-wrap">
+                <button class="srv" :class="{ on: panes[ui.focus].src === s.id, open: paneMarks(s.id).length }" :title="srvTitle(s) + '\n' + tr('Ctrl+щелчок: в другой панели')"
+                        :tabindex="g.closed ? -1 : 0" @click="pickServer(s.id, $event)" @contextmenu.prevent="openMenu('srv', $event, { id: s.id })">
+                  <span class="lead"><span class="dot" :class="srvState(s.id)"></span></span>
+                  <span class="srv-name">{{ s.code }}</span>
+                  <span class="srv-marks"><Icon v-for="k in paneMarks(s.id)" :key="k" :n="k === 0 ? 'pl' : 'pr'" s="s" :class="{ on: k === ui.focus }" /></span>
+                </button>
+                <button class="ibtn srv-term" :title="tr('Терминал') + ' ' + s.defaultUser + '@' + s.code" :tabindex="g.closed ? -1 : 0" @click="openTerm(s.id)"><Icon n="term" s="s" /></button>
+              </div>
+            </div></div>
+          </div>
         </template>
         <div v-if="!sideGroups.length" class="empty-note">{{ tr('Ничего не найдено') }}</div>
       </div>

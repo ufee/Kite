@@ -11,7 +11,7 @@ import { ui } from './prefs';
 
 type Card = Record<string, any>;
 
-export async function openServer(id: ServerId | null, focusNewUser = false) {
+export async function openServer(id: ServerId | null, focusNewUser = false, group?: string) {
   const s = srvBy(id);
   const d: Card = s
     ? {
@@ -21,7 +21,7 @@ export async function openServer(id: ServerId | null, focusNewUser = false) {
         keepalive: s.keepalive, startDir: s.startDir, fp: null, test: null, errs: {},
       }
     : {
-        id: null, code: '', group: groupOrder[0] ?? tr('Без группы'), desc: '', host: '', port: 22,
+        id: null, code: '', group: group ?? groupOrder[0] ?? tr('Без группы'), desc: '', host: '', port: 22,
         users: [{ name: 'root', key: 'auto' }], defUser: 'root', keyMode: 'auto', keyFile: '',
         pass: '', install: true, hasPass: false, busy: false, adv: false, keepalive: 30, startDir: '', fp: null, test: null, errs: {},
       };

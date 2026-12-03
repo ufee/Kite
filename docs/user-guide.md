@@ -36,7 +36,7 @@ On the first connection Kite shows the server fingerprint and the command to ver
 
 ### Groups and search
 
-Servers are sorted by name or by recent use, grouped, and filtered by the search field (code, description, address). Right-click a server to connect as another user, edit, copy the address, disconnect or remove it from the list. Removing touches nothing on the server.
+Servers are sorted by name or by recent use, grouped, and filtered by the search field (code, description, address). Hover a group to get **+** on the right: the new server goes straight into it. Drag a group by its header to reorder it; the order is kept. Right-click a group to add a server or to collapse or expand it; right-click a server to connect as another user, edit, copy the address, disconnect or remove it from the list. Removing touches nothing on the server.
 
 Many servers at once? Import them from a file, see [servers.json](servers-json.md).
 

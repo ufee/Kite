@@ -76,10 +76,23 @@ export function touchDir(src: Src, user: string, path: string) {
 export const sortedServers = (list: Server[]) =>
   [...list].sort((a, b) => (ui.sideSort === 'recent' ? (lastUsed[b.id] || 0) - (lastUsed[a.id] || 0) : 0) || collator.compare(a.code, b.code));
 
+/** Group names in sidebar order: the saved order first, then the ones that are only in the list. */
+export function groupNames(): string[] {
+  return [...groupOrder, ...new Set(servers.map(s => s.group).filter(g => !groupOrder.includes(g)))];
+}
+
+/** Puts a group before another one (or at the end when `before` is null) and saves the order. */
+export function moveGroup(name: string, before: string | null) {
+  const order = groupNames().filter(n => n !== name);
+  const at = before ? order.indexOf(before) : -1;
+  if (at < 0) order.push(name); else order.splice(at, 0, name);
+  groupOrder.splice(0, groupOrder.length, ...order);
+  saveServers().catch(() => toast('Не удалось сохранить порядок групп', 'bad'));
+}
+
 export const sideGroups = computed(() => {
   const q = ui.search.trim().toLowerCase();
-  const names = [...groupOrder, ...new Set(servers.map(s => s.group).filter(g => !groupOrder.includes(g)))];
-  return names.map(name => {
+  return groupNames().map(name => {
     const all = servers.filter(s => s.group === name);
     const items = sortedServers(all.filter(s => !q || `${s.code} ${s.description} ${s.host}`.toLowerCase().includes(q)));
     const live = all.filter(s => srvState(s.id) === 'live').length;

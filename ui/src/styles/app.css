@@ -131,13 +131,28 @@ svg { flex: none; display: block; }
 .side-thumb::before { content: ''; position: absolute; top: 0; bottom: 0; left: -4px; right: 0; }
 .side-thumb.on { opacity: 1; pointer-events: auto; transition-duration: .12s; }
 .side-thumb.on:hover, .side-thumb.held { background: var(--tx3); }
-/* Group header: whole row toggles; chevron rotates, list collapses smoothly. */
-.grp { width: 100%; height: 28px; display: flex; align-items: center; gap: 6px; padding: 0 8px 0 6px; margin-top: 10px; color: var(--tx3); font-size: 12px; font-weight: 500; white-space: nowrap; border-radius: 6px; transition: color .12s ease-out, background-color .12s ease-out; }
+/* Group header: whole row toggles; chevron rotates, list collapses smoothly. On hover the count
+   gives way to "+", which adds a server into that group. Dragging the header reorders the groups. */
+.grp-wrap { position: relative; margin-top: 10px; }
+.grp-wrap.dragging { opacity: .45; }
+/* The header keeps its own box: hovering a server row must not light up the group's "+". */
+.grp-head { position: relative; }
+/* Where the dragged group lands: a line in the middle of the gap between two rows. */
+.grp-wrap.drop-line::before { content: ''; position: absolute; left: 6px; right: 6px; top: -6px; height: 2px; border-radius: 1px; background: var(--ac); }
+.grp-wrap.drop-line.to-after::before { top: auto; bottom: -6px; }
+.grp { width: 100%; height: 28px; display: flex; align-items: center; gap: 6px; padding: 0 8px 0 6px; color: var(--tx3); font-size: 12px; font-weight: 500; white-space: nowrap; border-radius: 6px; transition: color .12s ease-out, background-color .12s ease-out; }
 .grp:hover { color: var(--tx2); background: var(--hover); }
 .grp .chev { transition: transform .2s var(--ease); }
 .grp.closed .chev { transform: rotate(-90deg); }
 .grp-name { overflow: hidden; text-overflow: ellipsis; }
-.grp-count { margin-left: auto; font-weight: 400; display: flex; align-items: center; gap: 6px; }
+.grp-count { margin-left: auto; font-weight: 400; display: flex; align-items: center; gap: 6px; transition: opacity .12s ease-out; }
+.grp-head:hover .grp-count { opacity: 0; }
+/* Keyboard focus on the "+" hides the count too; a separate rule, so an old engine loses only this one. */
+.grp-wrap:has(.grp-add:focus-visible) .grp-count { opacity: 0; }
+/* Sits exactly where the count was: nothing moves when it appears. */
+.grp-add { position: absolute; right: 2px; top: 50%; width: 22px; height: 22px; transform: translateY(-50%); opacity: 0; pointer-events: none; }
+.grp-head:hover .grp-add, .grp-add:focus-visible { opacity: 1; pointer-events: auto; color: var(--tx2); }
+.grp-wrap .grp-add:hover { color: var(--tx); }
 .grp-body { display: grid; grid-template-rows: 1fr; transition: grid-template-rows .22s var(--ease), opacity .18s ease-out; }
 .grp-body.closed { grid-template-rows: 0fr; opacity: 0; }
 .grp-body > div { overflow: hidden; min-height: 0; }
@@ -167,7 +182,7 @@ svg { flex: none; display: block; }
 .live { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); flex: none; }
 .lead { width: 14px; flex: none; display: flex; align-items: center; justify-content: center; }
 /* The list starts with a group: no leading gap; the collapsed divider sits evenly between buttons and rows. */
-.side-list > .grp:first-child { margin-top: 2px; }
+.side-list > .grp-wrap:first-child { margin-top: 2px; }
 .side-list.mini > .grp-line:first-child { margin-top: 2px; }
 /* Divider above the add button. With no servers it is also the first child, so one line remains.
    When docked the status bar line replaces it; it keeps its space so the overflow check can't flip-flop. */
