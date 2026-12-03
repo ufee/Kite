@@ -46,9 +46,10 @@ function grpDragOver(name: string, ev: DragEvent) {
   if (!dragFrom.value || dragFrom.value === name) { dropTo.value = null; return; }
   ev.preventDefault();
   if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'move';
-  // Above the header goes before the group, anywhere below it goes after the whole group.
+  // Lower half of the header goes after the group, the rest of the block too. A collapsed group
+  // has no block below its header, so the half is the only place "after it" can be reached.
   const head = (ev.currentTarget as HTMLElement).querySelector('.grp')!.getBoundingClientRect();
-  dropTo.value = { name, after: ev.clientY > head.bottom };
+  dropTo.value = { name, after: ev.clientY > head.top + head.height / 2 };
 }
 function grpDragLeave(ev: DragEvent) {
   if (!(ev.currentTarget as HTMLElement).contains(ev.relatedTarget as Node)) dropTo.value = null;

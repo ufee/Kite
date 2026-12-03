@@ -137,9 +137,12 @@ svg { flex: none; display: block; }
 .grp-wrap.dragging { opacity: .45; }
 /* The header keeps its own box: hovering a server row must not light up the group's "+". */
 .grp-head { position: relative; }
-/* Where the dragged group lands: a line in the middle of the gap between two rows. */
+/* Where the dragged group lands: a line in the middle of the gap between two rows. At the ends of
+   the list there is no gap to draw in — the line would be clipped — so it goes on the edge itself. */
 .grp-wrap.drop-line::before { content: ''; position: absolute; left: 6px; right: 6px; top: -6px; height: 2px; border-radius: 1px; background: var(--ac); }
 .grp-wrap.drop-line.to-after::before { top: auto; bottom: -6px; }
+.side-list > .grp-wrap:first-child.drop-line:not(.to-after)::before { top: 0; }
+.side-list > .grp-wrap:last-child.drop-line.to-after::before { bottom: 0; }
 .grp { width: 100%; height: 28px; display: flex; align-items: center; gap: 6px; padding: 0 8px 0 6px; color: var(--tx3); font-size: 12px; font-weight: 500; white-space: nowrap; border-radius: 6px; transition: color .12s ease-out, background-color .12s ease-out; }
 .grp:hover { color: var(--tx2); background: var(--hover); }
 .grp .chev { transition: transform .2s var(--ease); }
