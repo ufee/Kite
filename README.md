@@ -28,10 +28,12 @@
 - **Fast: asynchronous SFTP pipelining.** Kite does not wait for each reply before the next request: up to 128 requests of 64 KiB are in flight per connection, so on a distant server the round trip holds the speed back far less. Folder listings and the viewer read the same way.
 - **Copying does not block work.** Several files at once, 1–5 queue items in parallel, all on connections of their own, so a big copy does not slow down browsing or typing.
 - **Direct server-to-server copy.** `rsync` runs on the source server with your forwarded agent, only while the copy runs: the data never passes your PC. If it cannot start, Kite offers to copy through itself.
+- **Edit server files in your own editor.** **F4** opens a server file in the system default editor, Notepad++ or VS Code; every save goes back to the server on its own. If the server copy changed meanwhile, Kite asks whose version wins, and on exit it warns about edits not uploaded yet.
+- **From password to key in one step.** **Add my SSH key** takes the server password once: Kite appends your public key to `authorized_keys`, checks a key login and forgets the password.
 - **No telemetry.** Kite connects only to the servers you add: no account, no analytics, no update checks.
 - **A queue that survives failures.** Pause, resume, cancel, retry; a lost connection is retried after 1, 3, 10 and 30 s, and unfinished items come back after a restart.
 - **Made for many servers.** Groups, search by name, description and address, several users per server, a **Ctrl K** palette (`user@code` connects as that user), import from [servers.json](docs/servers-json.md).
-- **Works with your OpenSSH setup.** The same `~/.ssh/known_hosts`, the OpenSSH agent and the keys in `~/.ssh`. **Add my SSH key** uses a password once to install your key and then forgets it.
+- **Works with your OpenSSH setup.** The same `~/.ssh/known_hosts`, the OpenSSH agent and the keys in `~/.ssh`.
 - **Careful with secrets.** Passwords live in the OS keychain, passphrases are never stored, neither reaches the log; the interface has no file system access.
 - **Small.** A Rust core in the system WebView: v26.12.1 is a 3.8 MB installer on Windows and a 6.1 MB `tar.gz` on Linux.
 
