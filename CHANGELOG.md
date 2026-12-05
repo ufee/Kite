@@ -1,5 +1,13 @@
 # Changelog
 
+## v26.12.1
+
+Linux, the tray and a cleaner upgrade.
+
+- Linux x64: an AppImage and a tar.gz.
+- Windows: closing the window hides Kite in the tray, and sessions and transfers keep running. Click the icon or start Kite again to bring the window back. To quit, use **Quit** in the icon menu. **View › Minimize to the tray on close** turns this off.
+- Installing a new version over an old one keeps the desktop and Start menu shortcuts and the taskbar pin. The installer no longer opens a second uninstall wizard.
+
 ## v26.12
 
 Groups you can work with, not just look at.
