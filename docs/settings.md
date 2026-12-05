@@ -12,6 +12,7 @@ Open with **Ctrl ,** or the gear in the title bar.
 | | Theme: dark, light, system | Dark |
 | | Window: files, both, terminal | Both |
 | | Terminal font (12–16 px) | 13 |
+| | Minimize to the tray on close (Windows). Sessions and transfers keep running; quit from the tray icon menu | On |
 | Connections | Check host keys | On. Off means a spoofed server goes unnoticed |
 | | Copy directly between servers | Off. See [direct copy](user-guide.md#direct-copy-between-servers) |
 | Servers | Import and export | |

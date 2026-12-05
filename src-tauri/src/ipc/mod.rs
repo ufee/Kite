@@ -44,6 +44,19 @@ pub async fn servers_save(store: State<'_, Arc<Store>>, cfg: ServerConfig) -> Re
     blocking(move || store.save_servers(&cfg)).await
 }
 
+/// The tray icon on or off, with the menu in the UI's language. Sync: the tray lives on the main thread.
+/// Windows only for now; elsewhere the UI does not offer it and this does nothing.
+#[tauri::command]
+pub fn tray_set(app: tauri::AppHandle, on: bool, open: String, quit: String) -> Res<()> {
+    #[cfg(windows)]
+    return crate::tray::set(&app, on, &open, &quit).map_err(|e| e.to_string());
+    #[cfg(not(windows))]
+    {
+        let _ = (app, on, open, quit);
+        Ok(())
+    }
+}
+
 /// A server list from a file, a drop or the clipboard, checked; the UI diffs it with its own.
 #[tauri::command]
 pub fn import_read(text: String) -> Result<Vec<import::Parsed>, import::ImportError> {

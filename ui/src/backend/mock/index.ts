@@ -705,6 +705,7 @@ export class MockBackend implements Backend {
   async editEditors() { return ['system', 'npp', 'code']; }
   // The mock uploads within editUpload: nothing is ever left unsent.
   async editUnsent(): Promise<{ server: string; name: string }[]> { return []; }
+  async traySet(_on: boolean, _open: string, _quit: string): Promise<void> {}
 
   /* ---------- Import and export ---------- */
   async importRead(text: string) {

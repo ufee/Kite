@@ -38,6 +38,10 @@ const VIEW_SHORT = { files: 'Файлы', both: 'Оба', term: 'Термина�
           <span class="muted">{{ tr('Шрифт терминала') }}</span>
           <div><select v-model.number="settings.termFont" class="fld" style="width:120px"><option v-for="n in [12, 13, 14, 15, 16]" :key="n" :value="n">{{ n }} px</option></select></div>
         </div>
+        <div v-if="LOCAL_WIN" style="display:flex;flex-direction:column;gap:10px;margin-top:12px">
+          <label class="chk"><input v-model="settings.tray" type="checkbox" class="cb">{{ tr('Сворачивать в трей при закрытии') }}</label>
+          <div class="faint" style="font-size:12px;margin:-6px 0 0 24px">{{ tr('Сессии и передачи продолжатся; выход — из меню значка в трее') }}</div>
+        </div>
       </div>
       <div>
         <h3 class="h3">{{ tr('Подключения') }}</h3>

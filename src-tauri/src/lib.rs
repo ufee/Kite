@@ -15,12 +15,23 @@ mod ssh;
 mod store;
 mod term;
 mod transfer;
+#[cfg(windows)]
+mod tray;
 mod webview;
 
 use std::sync::Arc;
 
 use tauri::Manager;
 use tauri_plugin_window_state::StateFlags;
+
+/// Brings the main window back: from the tray or on a second launch.
+pub(crate) fn show_main<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
 
 pub fn run() {
     let portable = portable::dir();
@@ -45,14 +56,8 @@ pub fn run() {
 
     tauri::Builder::default()
         // Must be the first plugin: a second launch raises the first window,
-        // otherwise two processes would overwrite the session file.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            if let Some(w) = app.get_webview_window("main") {
-                let _ = w.unminimize();
-                let _ = w.show();
-                let _ = w.set_focus();
-            }
-        }))
+        // otherwise two processes would overwrite the session file. It also brings Kite back from the tray.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
         // Size, position and maximized state; the UI shows the window itself once it is painted.
         .plugin(
             tauri_plugin_window_state::Builder::default()
@@ -99,6 +104,7 @@ pub fn run() {
             ipc::state_save,
             ipc::servers_load,
             ipc::servers_save,
+            ipc::tray_set,
             ipc::import_read,
             ipc::export_write,
             ipc::term_load,

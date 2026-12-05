@@ -56,12 +56,14 @@ export interface Settings {
   /** F3: Kite's own viewer or an external program (a server file goes there as a read-only copy). */
   viewer: 'builtin' | 'system' | 'npp' | 'code';
   lang: Lang;
+  /** Windows: closing the window hides Kite in the tray; quit from the tray icon menu. */
+  tray: boolean;
 }
 
 export const settings = reactive<Settings>({
   parallel: 3, conflict: 'ask', keepTime: true, keyMode: 'auto', keyFile: '', agentFwd: false,
   strictHost: true, termFont: 13, shell: 'pwsh', copyOnSelect: true, saveTermHistory: false, autosave: true, editor: 'system', viewer: 'builtin',
-  lang: systemLang(),
+  lang: systemLang(), tray: true,
 });
 
 const sysDark = ref(matchMedia('(prefers-color-scheme: dark)').matches);

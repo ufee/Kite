@@ -268,6 +268,8 @@ export interface Backend {
   editAutosave(on: boolean): void;
   /** Saves made in the editor that are neither on the server nor in the queue: closing loses them. */
   editUnsent(): Promise<{ server: string; name: string }[]>;
+  /** The tray icon on or off, its menu in the UI language (Windows). */
+  traySet(on: boolean, open: string, quit: string): Promise<void>;
 
   // Import and export of the server list
   /** Parses and checks servers.json; rejects with words for the first problem. */
