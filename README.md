@@ -25,7 +25,8 @@
 ## Strengths
 
 - **Everything in one window.** Two file panes and terminal tabs side by side; one SSH connection per server and user carries both. **Terminal here** opens a shell in the pane's folder.
-- **Fast.** SFTP reads and writes are pipelined: up to 128 requests of 64 KiB in flight per connection, several files at once, 1–5 queue items in parallel. Transfers run on connections of their own, so a big copy does not slow down browsing or typing.
+- **Fast: asynchronous SFTP pipelining.** Kite does not wait for each reply before the next request: up to 128 requests of 64 KiB are in flight per connection, so on a distant server the round trip holds the speed back far less. Folder listings and the viewer read the same way.
+- **Copying does not block work.** Several files at once, 1–5 queue items in parallel, all on connections of their own, so a big copy does not slow down browsing or typing.
 - **Direct server-to-server copy.** `rsync` runs on the source server with your forwarded agent, only while the copy runs: the data never passes your PC. If it cannot start, Kite offers to copy through itself.
 - **No telemetry.** Kite connects only to the servers you add: no account, no analytics, no update checks.
 - **A queue that survives failures.** Pause, resume, cancel, retry; a lost connection is retried after 1, 3, 10 and 30 s, and unfinished items come back after a restart.
