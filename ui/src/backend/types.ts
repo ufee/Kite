@@ -111,6 +111,15 @@ export interface AgentStatus {
   keys: string[];
 }
 
+/** A newer version on GitHub Releases. */
+export interface UpdateInfo {
+  version: string;
+  /** The release notes, Markdown. */
+  notes: string;
+  /** This copy installs it itself; a portable copy or a tar.gz gets the release page instead. */
+  install: boolean;
+}
+
 export interface Endpoint {
   src: Src | 'ext';
   user: string;
@@ -270,6 +279,12 @@ export interface Backend {
   editUnsent(): Promise<{ server: string; name: string }[]>;
   /** The tray icon on or off, its menu in the UI language (Windows). */
   traySet(on: boolean, open: string, quit: string): Promise<void>;
+  /** A newer version on GitHub Releases, or null. Rejects when the check fails (offline, GitHub down). */
+  updateCheck(): Promise<UpdateInfo | null>;
+  /** Downloads and installs the found version; Kite then restarts as it. Only when `install` was true. */
+  updateInstall(onProgress: (done: number, total: number | null) => void): Promise<void>;
+  /** The release page of the found version in the browser. */
+  updatePage(): Promise<void>;
 
   // Import and export of the server list
   /** Parses and checks servers.json; rejects with words for the first problem. */

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { backend, type AgentStatus } from '../../backend';
 import { tr } from '../../i18n';
 import { settings, ui } from '../../state/prefs';
@@ -8,6 +8,7 @@ import { VIEWS } from '../../state/layout';
 import { openKeys } from '../../state/palette';
 import { openImport } from '../../state/importExport';
 import { shellPath } from '../../state/terms';
+import { checkUpdate, getUpdate, short, upd } from '../../state/update';
 import { LOCAL_WIN } from '../../util/paths';
 import Icon from '../Icon.vue';
 
@@ -20,6 +21,14 @@ onMounted(async () => {
   agent.value = await backend.agentStatus();
 });
 const VIEW_SHORT = { files: 'Файлы', both: 'Оба', term: 'Терминал' } as const;
+const updNote = computed(() => {
+  if (upd.state === 'checking') return tr('Проверяем…');
+  if (upd.state === 'loading') return upd.pct == null ? tr('Скачиваем…') : tr('Скачано {n}%', { n: upd.pct });
+  if (upd.state === 'failed') return tr('Не удалось проверить: нет связи с GitHub');
+  if (upd.found && !upd.found.install) return tr('Портативную копию обновите сами: страница выпуска откроется в браузере');
+  if (upd.found) return '';
+  return upd.state === 'latest' ? tr('Установлена последняя версия, {v}', { v: short(__APP_VERSION__) }) : tr('Сейчас {v}', { v: short(__APP_VERSION__) });
+});
 </script>
 
 <template>
@@ -101,6 +110,18 @@ const VIEW_SHORT = { files: 'Файлы', both: 'Оба', term: 'Термина�
           <label class="chk"><input v-model="settings.copyOnSelect" type="checkbox" class="cb">{{ tr('Копировать выделенное') }}</label>
           <label class="chk"><input v-model="settings.saveTermHistory" type="checkbox" class="cb">{{ tr('Сохранять историю терминала') }}</label>
           <div class="faint" style="font-size:12px;margin:-6px 0 0 24px">{{ tr('Последние 1000 строк каждой вкладки, только на этом ПК') }}</div>
+        </div>
+      </div>
+      <div>
+        <h3 class="h3">{{ tr('Обновления') }}</h3>
+        <div style="display:flex;flex-direction:column;gap:10px">
+          <label class="chk"><input v-model="settings.updates" type="checkbox" class="cb">{{ tr('Проверять обновления при запуске') }}</label>
+          <div class="faint" style="font-size:12px;margin:-6px 0 0 24px">{{ tr('Только запрос к GitHub, без ваших данных') }}</div>
+        </div>
+        <div style="display:flex;align-items:center;gap:12px;margin-top:12px">
+          <button v-if="upd.found" class="btn pri" :disabled="upd.state === 'loading'" @click="getUpdate"><Icon n="download" s="s" />{{ tr(upd.found.install ? 'Обновить до {v}' : 'Скачать {v}', { v: short(upd.found.version) }) }}</button>
+          <button v-else class="btn sec" :disabled="upd.state === 'checking'" @click="checkUpdate(true)"><Icon n="refresh" s="s" />{{ tr('Проверить сейчас') }}</button>
+          <span class="faint" style="font-size:12px">{{ updNote }}</span>
         </div>
       </div>
     </div>

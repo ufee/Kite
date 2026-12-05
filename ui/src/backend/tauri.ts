@@ -15,7 +15,7 @@ import { fail } from './mock/fs';
 import type { Store } from './store';
 import type {
   AgentStatus, BackendError, BatchReport, ConflictPolicy, Endpoint, Entry, ErrCode, HostKeyRequest, ImportServer, LogRow, PassphraseRequest,
-  PtyExit, Server, ServerConfig, ServerDraft, ServerId, SessionState, Src, TestResult, TextFile, TransferItem,
+  PtyExit, Server, ServerConfig, ServerDraft, ServerId, SessionState, Src, TestResult, TextFile, TransferItem, UpdateInfo,
 } from './types';
 
 /** Error as the core sends it: the code and its facts, no words. */
@@ -252,6 +252,12 @@ export class TauriBackend extends MockBackend {
   override editAutosave(on: boolean) { void invoke('edit_autosave', { on }); }
   override editUnsent() { return call<{ server: string; name: string }[]>('edit_unsent'); }
   override traySet(on: boolean, open: string, quit: string) { return call<void>('tray_set', { on, open, quit }); }
+  override updateCheck() { return call<UpdateInfo | null>('update_check'); }
+  override updateInstall(onProgress: (done: number, total: number | null) => void) {
+    const progress = new Channel<{ done: number; total: number | null }>(p => onProgress(p.done, p.total));
+    return call<void>('update_install', { progress });
+  }
+  override updatePage() { return call<void>('update_page'); }
 
   /* ---------- Import and export ---------- */
   override importRead(text: string) { return call<ImportServer[]>('import_read', { text }); }

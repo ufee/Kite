@@ -11,6 +11,7 @@ export const ICONS: Record<string, string> = {
   chev: '<path d="m7 10 5 5 5-5"/>',
   chevUp: '<path d="m7 14 5-5 5 5"/>',
   up: '<path d="M12 19V5M6 11l6-6 6 6"/>',
+  download: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
   link: '<path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1"/><path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/>',
   back: '<path d="M19 12H5M11 6l-6 6 6 6"/>',
   refresh: '<path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v4h-4"/>',

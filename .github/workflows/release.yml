@@ -11,6 +11,7 @@ on:
       - scripts/package.ps1
       - scripts/package.sh
       - scripts/third-party.mjs
+      - scripts/updater.mjs
       - src-tauri/tauri.conf.json
       - src-tauri/nsis/**
   workflow_dispatch:
@@ -154,14 +155,27 @@ jobs:
           cat SHA256SUMS.txt
 
       # The notes are the CHANGELOG.md section of this version: "## v26.11 ..." up to the next "## ".
-      - name: Draft
+      - name: Notes
         env:
-          GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.build.outputs.version }}
         run: |
           short="v${VERSION%.0}"
           awk -v h="## $short" 'index($0, h) == 1 && (length($0) == length(h) || substr($0, length(h) + 1, 1) == " ") { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md > notes.md
           if ! grep -q '[^[:space:]]' notes.md; then echo "::error::CHANGELOG.md has no section '## $short'"; exit 1; fi
+
+      # Last before the release: the updater signatures cover these exact files (code signing, when it
+      # comes, goes before this step). latest.json goes to the release; the app reads it once published.
+      - name: Updater
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: node scripts/updater.mjs release notes.md
+
+      - name: Draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
           # SignPath Foundation asks for a link to the policy on every download page.
           printf '\n---\n[Code signing policy](https://github.com/ufee/Kite#code-signing-policy)\n' >> notes.md
-          gh release create "$GITHUB_REF_NAME" release/* --draft --verify-tag --title "Kite $short" --notes-file notes.md
+          gh release create "$GITHUB_REF_NAME" release/* --draft --verify-tag --title "Kite v${VERSION%.0}" --notes-file notes.md

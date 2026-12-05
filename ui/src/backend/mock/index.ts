@@ -6,7 +6,7 @@
  */
 import type {
   AgentStatus, Backend, BackendError, BatchReport, ConflictPolicy, Endpoint, Entry, HostKeyRequest, LogRow, PassphraseRequest,
-  PtyExit, Server, ServerConfig, ServerDraft, ServerId, SessionState, Src, StateDoc, TestResult, TextFile, TransferItem, Unlisten,
+  PtyExit, Server, ServerConfig, ServerDraft, ServerId, SessionState, Src, StateDoc, TestResult, TextFile, TransferItem, Unlisten, UpdateInfo,
 } from '../types';
 import type { Store } from '../store';
 import { isBackendError } from '../types';
@@ -706,6 +706,17 @@ export class MockBackend implements Backend {
   // The mock uploads within editUpload: nothing is ever left unsent.
   async editUnsent(): Promise<{ server: string; name: string }[]> { return []; }
   async traySet(_on: boolean, _open: string, _quit: string): Promise<void> {}
+  // `?update` (or `?update=portable`) in the address plays a found update, for working on the UI.
+  async updateCheck(): Promise<UpdateInfo | null> {
+    const q = new URLSearchParams(location.search).get('update');
+    return q == null ? null : { version: '99.1.0', notes: '- Something new.', install: q !== 'portable' };
+  }
+  async updateInstall(onProgress: (done: number, total: number | null) => void): Promise<void> {
+    const total = 6_000_000;
+    for (let done = 0; done <= total; done += 600_000) { onProgress(done, total); await new Promise(r => setTimeout(r, 200)); }
+    throw new Error('the mock does not install updates');
+  }
+  async updatePage(): Promise<void> {}
 
   /* ---------- Import and export ---------- */
   async importRead(text: string) {

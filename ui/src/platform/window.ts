@@ -16,7 +16,7 @@ export const inTauri = isTauri();
 const win = () => getCurrentWindow();
 
 /** What quitting would break; empty when nothing. */
-async function closeLoses(): Promise<string[]> {
+export async function closeLoses(): Promise<string[]> {
   // Saves the editor made that went nowhere yet (not confirmed, or a conflict left open): their copies go with the app.
   const unsent = await backend.editUnsent().catch(() => []);
   const why: string[] = [];
@@ -49,9 +49,14 @@ async function closeOrHide() {
  * `destroy` skips CloseRequested, where the window-state plugin would note "maximized", so it is saved here.
  */
 async function closeNow() {
+  await saveForExit();
+  await win().destroy();
+}
+/** The session and the window place on disk, waiting 2 s at most: before closing, and before an update ends the process. */
+export async function saveForExit() {
+  if (!inTauri) return;
   const place = saveWindowState(StateFlags.ALL & ~StateFlags.VISIBLE).catch(() => undefined);
   await Promise.race([Promise.all([flush().catch(() => undefined), place]), new Promise(r => setTimeout(r, 2000))]);
-  await win().destroy();
 }
 
 export async function windowBtn(kind: 'min' | 'max' | 'close') {

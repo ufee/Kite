@@ -221,6 +221,8 @@ svg { flex: none; display: block; }
 /* Version: the quietest item of the row, tabular digits; click copies it for bug reports. */
 .status > .ver-btn { color: var(--tx3); font-variant-numeric: tabular-nums; padding: 0 8px 2px; }
 .status > .ver-btn:hover { color: var(--tx2); }
+/* A newer version: the one accent of the row, next to the version it replaces. */
+.status > .upd-btn { color: var(--ac); font-variant-numeric: tabular-nums; }
 .empty-note { padding: 24px 12px; color: var(--tx3); text-align: center; }
 
 /* ---------- Workspace ---------- */

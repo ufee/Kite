@@ -17,6 +17,7 @@ mod term;
 mod transfer;
 #[cfg(windows)]
 mod tray;
+mod update;
 mod webview;
 
 use std::sync::Arc;
@@ -67,6 +68,9 @@ pub fn run() {
         )
         // Used from Rust only (the key file picker); the UI has no dialog permissions.
         .plugin(tauri_plugin_dialog::init())
+        // Driven from Rust only (src/update.rs); the UI has no updater permissions.
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(update::Pending::default())
         .setup(move |app| {
             let dir = match &portable {
                 Some(dir) => dir.clone(),
@@ -105,6 +109,9 @@ pub fn run() {
             ipc::servers_load,
             ipc::servers_save,
             ipc::tray_set,
+            ipc::update_check,
+            ipc::update_install,
+            ipc::update_page,
             ipc::import_read,
             ipc::export_write,
             ipc::term_load,
@@ -171,17 +178,22 @@ pub fn run() {
         .expect("error while building Kite")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
-                // The queue is saved at most every 2 s: what changed since must not be lost on closing.
-                if let Some(q) = app.try_state::<Arc<transfer::Transfers>>() {
-                    q.save_now();
-                }
-                if let Some(t) = app.try_state::<Arc<term::Terms>>() {
-                    t.close_spare();
-                }
-                // Edit copies go, except those an unfinished upload still reads.
-                if let Some(e) = app.try_state::<Arc<edit::Edits>>() {
-                    e.close();
-                }
+                before_exit(app);
             }
         });
+}
+
+/// What has to be on disk before the process ends: on exit, and before an update replaces Kite.
+pub(crate) fn before_exit<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    // The queue is saved at most every 2 s: what changed since must not be lost on closing.
+    if let Some(q) = app.try_state::<Arc<transfer::Transfers>>() {
+        q.save_now();
+    }
+    if let Some(t) = app.try_state::<Arc<term::Terms>>() {
+        t.close_spare();
+    }
+    // Edit copies go, except those an unfinished upload still reads.
+    if let Some(e) = app.try_state::<Arc<edit::Edits>>() {
+        e.close();
+    }
 }

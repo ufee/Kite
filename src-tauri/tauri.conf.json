@@ -43,6 +43,14 @@
       "freezePrototype": false
     }
   },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDI1NjQ0NUY2ODg2MEM0QTkKUldTcHhHQ0k5a1ZrSlVkVCtVVEwwbEJ6QitTK2Q3SWtpeVVXeGtScWdUMzA2TDE3aHpoWHMxaWUK",
+      "endpoints": ["https://github.com/ufee/Kite/releases/latest/download/latest.json"],
+      "requireSignedVersion": true,
+      "windows": { "installMode": "passive" }
+    }
+  },
   "bundle": {
     "active": true,
     "targets": ["nsis"],

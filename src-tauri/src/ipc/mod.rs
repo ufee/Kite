@@ -57,6 +57,28 @@ pub fn tray_set(app: tauri::AppHandle, on: bool, open: String, quit: String) -> 
     }
 }
 
+/// Asks GitHub Releases for a newer version; None when this one is the latest.
+#[tauri::command]
+pub async fn update_check(app: tauri::AppHandle, pending: tauri::State<'_, crate::update::Pending>) -> Res<Option<crate::update::Found>> {
+    crate::update::check(&app, &pending).await
+}
+
+/// Installs the version the last check found; Kite restarts as it.
+#[tauri::command]
+pub async fn update_install(
+    app: tauri::AppHandle,
+    pending: tauri::State<'_, crate::update::Pending>,
+    progress: tauri::ipc::Channel<crate::update::Progress>,
+) -> Res<()> {
+    crate::update::install(&app, &pending, progress).await
+}
+
+/// The release page of the found version in the browser (a portable copy updates by hand).
+#[tauri::command]
+pub fn update_page(pending: tauri::State<'_, crate::update::Pending>) -> Res<()> {
+    crate::update::open_page(&pending)
+}
+
 /// A server list from a file, a drop or the clipboard, checked; the UI diffs it with its own.
 #[tauri::command]
 pub fn import_read(text: String) -> Result<Vec<import::Parsed>, import::ImportError> {

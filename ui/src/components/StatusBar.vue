@@ -5,6 +5,7 @@ import { LOCAL_WIN } from '../util/paths';
 import { ui } from '../state/prefs';
 import { toast } from '../state/overlay';
 import { toggleLog } from '../state/log';
+import { getUpdate, short, upd } from '../state/update';
 import { idleInfo } from '../state/panes';
 import { active, pauseAll, qErr, qStat, queue, routeLabel } from '../state/queue';
 import Icon from './Icon.vue';
@@ -36,6 +37,8 @@ async function copyVersion() {
     <button v-if="qErr.length" class="textbtn" style="color:var(--bad)" @click="ui.queueOpen = !ui.queueOpen"><Icon n="warn" s="s" />{{ tr('Ошибок: {n}', { n: qErr.length }) }}</button>
     <button v-if="queue.length" class="textbtn" :class="{ on: ui.queueOpen }" :title="tr('Очередь передач')" @click="ui.queueOpen = !ui.queueOpen">{{ tr('Очередь') }}<span class="faint">{{ active.length }}</span></button>
     <button class="textbtn dbg-btn" :class="{ on: ui.logOpen, alert: ui.logErr }" :title="tr(ui.logErr ? 'Есть новые ошибки' : 'Журнал операций')" @click="toggleLog"><Wave />{{ tr('Отладка') }}</button>
+    <span v-if="upd.state === 'loading'" class="textbtn upd-btn" style="cursor:default">{{ tr('Обновление') }}<span v-if="upd.pct != null" class="faint" style="font-variant-numeric:tabular-nums">{{ upd.pct }}%</span></span>
+    <button v-else-if="upd.found" class="textbtn upd-btn" :title="tr(upd.found.install ? 'Установить и перезапустить Kite' : 'Открыть страницу выпуска')" @click="getUpdate"><Icon n="download" s="s" />{{ short(upd.found.version) }}</button>
     <button class="textbtn ver-btn" :title="'Kite v' + VERSION + ' · ' + tr('скопировать')" @click="copyVersion">{{ SHORT }}</button>
 
     <LogWin v-if="ui.logOpen" />

@@ -58,12 +58,14 @@ export interface Settings {
   lang: Lang;
   /** Windows: closing the window hides Kite in the tray; quit from the tray icon menu. */
   tray: boolean;
+  /** On start Kite asks GitHub Releases whether there is a newer version. */
+  updates: boolean;
 }
 
 export const settings = reactive<Settings>({
   parallel: 3, conflict: 'ask', keepTime: true, keyMode: 'auto', keyFile: '', agentFwd: false,
   strictHost: true, termFont: 13, shell: 'pwsh', copyOnSelect: true, saveTermHistory: false, autosave: true, editor: 'system', viewer: 'builtin',
-  lang: systemLang(), tray: true,
+  lang: systemLang(), tray: true, updates: true,
 });
 
 const sysDark = ref(matchMedia('(prefers-color-scheme: dark)').matches);

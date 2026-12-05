@@ -25,8 +25,18 @@ Open with **Ctrl ,** or the gear in the title bar.
 | Terminal | Local shell. Windows: PowerShell 7, Windows PowerShell, Command Prompt. Linux: path to a shell | Windows: PowerShell 7. Linux: `$SHELL` |
 | | Copy on select | On |
 | | Save terminal history | Off |
+| Updates | Check for updates on start. Only a request to GitHub, nothing about you | On |
 
 The Connections section also shows whether the OpenSSH agent is running and how many keys it holds.
+
+## Updates
+
+Five seconds after start Kite reads `latest.json` of the latest GitHub release. If there is a newer version, a notice and a button next to the version in the status bar offer it; **Settings › Updates › Check now** checks by hand.
+
+- The Windows installer and the AppImage update themselves: Kite downloads the new version, checks its signature, installs it and restarts. Before that it asks, and warns if transfers are running or edits are not uploaded yet.
+- The portable copy and the tar.gz only open the release page: download and replace the files yourself.
+
+A download without a valid signature from the Kite release key is refused.
 
 ## Where data is kept
 
