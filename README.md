@@ -22,6 +22,8 @@ Both use the WebView2 runtime that ships with Windows 10 and 11. Passwords and k
 
 Until the builds are code-signed, SmartScreen may warn about an unknown publisher: choose **More info**, then **Run anyway**. `SHA256SUMS.txt` in each release lists the checksums of its files.
 
+To remove Kite, uninstall it in **Settings → Apps**; a portable copy goes away with its folder.
+
 ## Documentation
 
 [User guide, shortcuts, settings, import format, architecture](docs/README.md).
@@ -47,6 +49,19 @@ npm run build   # release build
 In the browser the app runs on the mock backend, so everything except window controls works without a server.
 
 A tag `v<version>` (it must match the version in `src-tauri/tauri.conf.json`) builds the installer and the portable archive in GitHub Actions and opens a draft release; the steps are in [docs/development.md](docs/development.md#release). See [CONTRIBUTING.md](CONTRIBUTING.md) before sending a change and [SECURITY.md](SECURITY.md) to report a vulnerability.
+
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org). Releases up to v26.12.0 are not signed yet.
+
+Signed are `Kite.exe` and the installer built from a tagged commit of this repository by the [Release workflow](.github/workflows/release.yml); every signing request is approved by hand.
+
+Team roles:
+
+- Committers and reviewers: [ufee](https://github.com/ufee)
+- Approvers: [ufee](https://github.com/ufee)
+
+Privacy policy: this program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it. Kite connects only to the servers you add and sends no telemetry.
 
 ## License
 

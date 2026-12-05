@@ -97,4 +97,6 @@ jobs:
           short="v${VERSION%.0}"
           awk -v h="## $short" 'index($0, h) == 1 && (length($0) == length(h) || substr($0, length(h) + 1, 1) == " ") { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md > notes.md
           if ! grep -q '[^[:space:]]' notes.md; then echo "::error::CHANGELOG.md has no section '## $short'"; exit 1; fi
+          # SignPath Foundation asks for a link to the policy on every download page.
+          printf '\n---\n[Code signing policy](https://github.com/ufee/Kite#code-signing-policy)\n' >> notes.md
           gh release create "$GITHUB_REF_NAME" release/* --draft --verify-tag --title "Kite $short" --notes-file notes.md
