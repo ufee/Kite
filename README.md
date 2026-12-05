@@ -30,7 +30,7 @@
 - **Direct server-to-server copy.** `rsync` runs on the source server with your forwarded agent, only while the copy runs: the data never passes your PC. If it cannot start, Kite offers to copy through itself.
 - **Edit server files in your own editor.** **F4** opens a server file in the system default editor, Notepad++ or VS Code; every save goes back to the server on its own. If the server copy changed meanwhile, Kite asks whose version wins, and on exit it warns about edits not uploaded yet.
 - **From password to key in one step.** **Add my SSH key** takes the server password once: Kite appends your public key to `authorized_keys`, checks a key login and forgets the password.
-- **No telemetry.** Kite connects only to the servers you add, and to GitHub to check for a new version: no account, no analytics. The check sends nothing about you and can be turned off.
+- **No telemetry.** No account, no analytics. Kite talks only to the servers you add and, to check for updates, to GitHub; the check sends nothing about you and can be turned off.
 - **A queue that survives failures.** Pause, resume, cancel, retry; a lost connection is retried after 1, 3, 10 and 30 s, and unfinished items come back after a restart.
 - **Made for many servers.** Groups, search by name, description and address, a **Ctrl K** palette, import from [servers.json](docs/servers-json.md).
 - **Switch user in two clicks.** A server keeps several logins, each with its own key. The user chip in the pane header lists them: pick one and the pane reopens as that user. The same from the server's menu in the sidebar, or `user@code` in the palette.

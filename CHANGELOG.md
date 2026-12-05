@@ -1,5 +1,12 @@
 # Changelog
 
+## v26.12.2
+
+Updates in one click.
+
+- Kite checks for a new version on start and offers it in a notice and next to the version in the status bar. The installer and the AppImage download it, verify its signature, install it and restart; the portable copy and the tar.gz open the release page. **Settings › Updates** turns the check off and has **Check now**. The check asks GitHub for the latest version and sends nothing about you.
+- Versions up to v26.12.1 do not update themselves: install this one by hand once.
+
 ## v26.12.1
 
 Linux, the tray and a cleaner upgrade.

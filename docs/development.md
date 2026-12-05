@@ -52,5 +52,6 @@ Every push to `main` and every pull request runs:
    - `Kite-v<version>-setup.exe`: per-user NSIS installer;
    - `Kite-v<version>-portable.zip`: `Kite.exe` with `data\.kite-portable` (`scripts/package.ps1`);
    - `Kite-v<version>-amd64.AppImage` and `Kite-v<version>-amd64.tar.gz`: `Kite/kite`, without the portable marker (`scripts/package.sh`);
-   - `SHA256SUMS.txt` for all of them.
-5. Check the draft and publish it.
+   - `SHA256SUMS.txt` for all of them;
+   - `latest.json`: the version, the notes and the updater signatures of the installer and the AppImage (`scripts/updater.mjs`, with the `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` secrets).
+5. Check the draft and publish it. Installed copies see the new version only once it is published: they read `latest.json` of the latest release.
