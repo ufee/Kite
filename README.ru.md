@@ -1,15 +1,26 @@
-# Kite
+<p align="center">
+  <img src="brand/kite.svg" width="104" height="104" alt="Логотип Kite">
+</p>
 
-[English](README.md) · **Русский**
+<h1 align="center">Kite</h1>
 
-SSH и SFTP в одном окне: две файловые панели и терминал рядом — для тех, у кого много серверов.
+<p align="center">
+  SSH и SFTP в одном окне: две файловые панели и терминал рядом — для тех, у кого много серверов.
+</p>
+
+<p align="center">
+  <a href="https://github.com/ufee/Kite/releases/latest"><img alt="Последний выпуск" src="https://img.shields.io/github/v/release/ufee/Kite?style=flat-square&label=release&color=D4422B"></a>
+  <img alt="Windows и Linux, x64" src="https://img.shields.io/badge/Windows%20%7C%20Linux-x64-30343F?style=flat-square">
+  <img alt="Установщик для Windows около 3,8 МБ" src="https://img.shields.io/badge/setup-3.8%20MB-30343F?style=flat-square">
+  <a href="LICENSE"><img alt="Лицензия MIT" src="https://img.shields.io/badge/license-MIT-30343F?style=flat-square"></a>
+</p>
+
+<p align="center"><a href="README.md">English</a> · <b>Русский</b></p>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshot-ru-dark.png">
   <img alt="Kite: локальные файлы и сервер рядом, терминал снизу" src="docs/screenshot-ru-light.png">
 </picture>
-
-> **Статус:** Windows и Linux (x64).
 
 ## Сильные стороны
 
@@ -21,7 +32,7 @@ SSH и SFTP в одном окне: две файловые панели и те
 - **Для множества серверов.** Группы, поиск по имени, описанию и адресу, несколько пользователей на сервер, палитра **Ctrl K** (`user@code` подключает от этого пользователя), импорт из [servers.json](docs/servers-json.ru.md).
 - **Дружит с вашим OpenSSH.** Тот же `~/.ssh/known_hosts`, агент OpenSSH и ключи из `~/.ssh`. **Добавить мой SSH-ключ** один раз берёт пароль, ставит ваш ключ и забывает пароль.
 - **Бережно с секретами.** Пароли — в хранилище ОС, парольные фразы не сохраняются, в журнал не попадает ни то, ни другое; у интерфейса нет доступа к файловой системе.
-- **Лёгкий.** Ядро на Rust в системном WebView, без встроенного браузера: установщик v26.12.0 для Windows — 3,8 МБ, переносной архив — 5,4 МБ.
+- **Лёгкий.** Ядро на Rust в системном WebView: v26.12.1 — это установщик на 3,8 МБ для Windows и `tar.gz` на 6,1 МБ для Linux.
 
 Пока нет: macOS, jump-хостов, проброса портов, двухфакторного входа, подписанных сборок.
 

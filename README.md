@@ -1,15 +1,26 @@
-# Kite
+<p align="center">
+  <img src="brand/kite.svg" width="104" height="104" alt="Kite logo">
+</p>
 
-**English** · [Русский](README.ru.md)
+<h1 align="center">Kite</h1>
 
-SSH and SFTP in one window: two file panes and a terminal side by side, for people who keep a lot of servers.
+<p align="center">
+  SSH and SFTP in one window: two file panes and a terminal side by side, for people who keep a lot of servers.
+</p>
+
+<p align="center">
+  <a href="https://github.com/ufee/Kite/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/ufee/Kite?style=flat-square&label=release&color=D4422B"></a>
+  <img alt="Windows and Linux, x64" src="https://img.shields.io/badge/Windows%20%7C%20Linux-x64-30343F?style=flat-square">
+  <img alt="Windows installer of about 3.8 MB" src="https://img.shields.io/badge/setup-3.8%20MB-30343F?style=flat-square">
+  <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-30343F?style=flat-square"></a>
+</p>
+
+<p align="center"><b>English</b> · <a href="README.ru.md">Русский</a></p>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshot-en-dark.png">
   <img alt="Kite: local files and a server side by side, terminal below" src="docs/screenshot-en-light.png">
 </picture>
-
-> **Status:** Windows and Linux (x64).
 
 ## Strengths
 
@@ -21,7 +32,7 @@ SSH and SFTP in one window: two file panes and a terminal side by side, for peop
 - **Made for many servers.** Groups, search by name, description and address, several users per server, a **Ctrl K** palette (`user@code` connects as that user), import from [servers.json](docs/servers-json.md).
 - **Works with your OpenSSH setup.** The same `~/.ssh/known_hosts`, the OpenSSH agent and the keys in `~/.ssh`. **Add my SSH key** uses a password once to install your key and then forgets it.
 - **Careful with secrets.** Passwords live in the OS keychain, passphrases are never stored, neither reaches the log; the interface has no file system access.
-- **Small.** A Rust core in the system WebView, no bundled browser: the v26.12.0 Windows installer is 3.8 MB, the portable archive 5.4 MB.
+- **Small.** A Rust core in the system WebView: v26.12.1 is a 3.8 MB installer on Windows and a 6.1 MB `tar.gz` on Linux.
 
 Not there yet: macOS, jump hosts, port forwarding, two-factor logins, signed builds.
 
