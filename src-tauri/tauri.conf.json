@@ -46,6 +46,11 @@
   "bundle": {
     "active": true,
     "targets": ["nsis"],
+    "windows": {
+      "nsis": {
+        "template": "nsis/installer.nsi"
+      }
+    },
     "publisher": "Kite",
     "copyright": "© 2026 Владислав, MIT License",
     "resources": {

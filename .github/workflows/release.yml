@@ -12,6 +12,7 @@ on:
       - scripts/package.sh
       - scripts/third-party.mjs
       - src-tauri/tauri.conf.json
+      - src-tauri/nsis/**
   workflow_dispatch:
 
 concurrency:
