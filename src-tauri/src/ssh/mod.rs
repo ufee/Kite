@@ -87,6 +87,10 @@ pub const ASYNC_WORKERS: usize = 4;
 const TCP_TIMEOUT: Duration = Duration::from_secs(10);
 const HANDSHAKES: usize = 3;
 const RECONNECT: [u64; 4] = [1, 3, 10, 30];
+/// Socket send buffer. Windows starts sockets at 64 KiB: the session loop then waits on
+/// nearly every write and uploads run ~20% below OpenSSH (measured on a local sshd).
+#[cfg(windows)]
+const SEND_BUFFER: usize = 4 * 1024 * 1024;
 
 /// Flow-control window of each channel; must exceed the bytes in flight of the SFTP pipeline.
 const WINDOW_SIZE: u32 = 64 * 1024 * 1024;
@@ -509,6 +513,8 @@ impl Ssh {
             Ok(Ok(s)) => s,
         };
         let _ = stream.set_nodelay(true);
+        #[cfg(windows)]
+        let _ = socket2::SockRef::from(&stream).set_send_buffer_size(SEND_BUFFER);
         row.done(msg!("соединение установлено · {ms} мс", ms = started.elapsed().as_millis()), State::Ok);
 
         let known = known_hosts::host_keys(&self.known_text().await, &t.host, t.port);

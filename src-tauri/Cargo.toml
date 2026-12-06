@@ -42,6 +42,8 @@ windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32
 # Must match the versions wry uses, so the COM interfaces are the same types.
 webview2-com = "0.39"
 windows-core = "0.62"
+# Same version tokio uses: sets the socket send buffer (see ssh::SEND_BUFFER).
+socket2 = "0.6"
 
 # Line tables only: keeps file/line in backtraces, shrinks target/debug several times
 [profile.dev]
