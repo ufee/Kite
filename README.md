@@ -36,7 +36,7 @@
 - **Switch user in two clicks.** A server keeps several logins, each with its own key. The user chip in the pane header lists them: pick one and the pane reopens as that user. The same from the server's menu in the sidebar, or `user@code` in the palette.
 - **Works with your OpenSSH setup.** The same `~/.ssh/known_hosts`, the OpenSSH agent and the keys in `~/.ssh`.
 - **Careful with secrets.** Passwords live in the OS keychain, passphrases are never stored, neither reaches the log; the interface has no file system access.
-- **Small.** A Rust core in the system WebView: v26.12.1 is a 3.8 MB installer on Windows and a 6.1 MB `tar.gz` on Linux.
+- **Small.** A Rust core in the system WebView: v26.12.2 is a 4.8 MB installer on Windows and a 7.6 MB `tar.gz` on Linux.
 
 Not there yet: macOS, jump hosts, port forwarding, two-factor logins, signed builds.
 
