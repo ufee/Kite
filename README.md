@@ -94,14 +94,7 @@ A tag `v<version>` (it must match the version in `src-tauri/tauri.conf.json`) bu
 
 ## Code signing policy
 
-Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org). Releases up to v26.12.0 are not signed yet.
-
-Signed are `Kite.exe` and the installer built from a tagged commit of this repository by the [Release workflow](.github/workflows/release.yml); every signing request is approved by hand.
-
-Team roles:
-
-- Committers and reviewers: [ufee](https://github.com/ufee)
-- Approvers: [ufee](https://github.com/ufee)
+Releases are not code-signed yet. They are built from a tagged commit of this repository by the [Release workflow](.github/workflows/release.yml), and `SHA256SUMS.txt` in each release lists the checksums of its files.
 
 Privacy policy: this program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it. Kite connects only to the servers you add and sends no telemetry. On start it asks GitHub Releases for the latest version, sending nothing about the user; **Settings › Updates** turns this off.
 
