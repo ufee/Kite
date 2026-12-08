@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## v26.12.4
 
-macOS.
+Kite on macOS (Apple Silicon).
 
 - Kite runs on macOS 11+ on Apple Silicon: `Kite-v…-macos-arm64.dmg`, signed ad hoc, not notarized yet. The dmg opens as a window with an arrow from Kite to Applications. Kite checks for new versions and opens the release page; it does not install them itself.
 - Native traffic lights over the title bar, without the logo and the name; a rounded-square icon in the Dock. ⌘Q asks before closing when transfers or edits are unfinished.
