@@ -3,6 +3,7 @@ import { computed, nextTick, reactive, watch } from 'vue';
 import type { Src } from '../backend';
 import { tr } from '../i18n';
 import { collator } from '../util/format';
+import { HIDDEN_KEY } from '../util/kbd';
 import { theme, toggleTheme, ui } from './prefs';
 import { ask, closeMenu } from './overlay';
 import { label, recent, recentDirs, servers, srvState } from './servers';
@@ -30,7 +31,7 @@ const COMMANDS = () => [
   { title: 'Вид: только терминал', hint: 'Ctrl 3', run: () => setView('term') },
   { title: 'Поменять панели местами', hint: 'Ctrl U', run: () => swapPanes() },
   { title: theme.value === 'dark' ? 'Тема: светлая' : 'Тема: тёмная', hint: '', run: () => toggleTheme() },
-  { title: ui.hidden ? 'Не показывать скрытые файлы' : 'Показать скрытые файлы', hint: 'Ctrl H', run: () => { ui.hidden = !ui.hidden; } },
+  { title: ui.hidden ? 'Не показывать скрытые файлы' : 'Показать скрытые файлы', hint: HIDDEN_KEY, run: () => { ui.hidden = !ui.hidden; } },
   { title: 'Новый сервер…', hint: '', run: () => openServer(null) },
   { title: 'Импорт и экспорт…', hint: '', run: () => openImport() },
   { title: 'Настройки', hint: 'Ctrl ,', run: () => openSettings() },

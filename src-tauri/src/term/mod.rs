@@ -718,6 +718,11 @@ fn spawn_local(shell: &str, cwd: &str, wait_dir: bool, cols: u16, rows: u16, flo
         command.cwd(&dir);
         command.env("TERM", "xterm-256color");
         command.env("COLORTERM", "truecolor");
+        // An app started from the Finder has no locale: zsh and ls would print non-ASCII names as escapes.
+        // Terminal.app sets one the same way.
+        if cfg!(target_os = "macos") && ["LC_ALL", "LC_CTYPE", "LANG"].iter().all(|k| std::env::var_os(k).is_none_or(|v| v.is_empty())) {
+            command.env("LANG", "en_US.UTF-8");
+        }
         match pty.slave.spawn_command(command) {
             Ok(c) => {
                 child = Some(c);

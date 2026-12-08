@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://github.com/ufee/Kite/releases/latest"><img alt="Последний выпуск" src="https://img.shields.io/github/v/release/ufee/Kite?style=flat-square&label=release&color=D4422B"></a>
-  <img alt="Windows и Linux, x64" src="https://img.shields.io/badge/Windows%20%7C%20Linux-x64-30343F?style=flat-square">
+  <img alt="Windows и Linux, x64; macOS, Apple Silicon" src="https://img.shields.io/badge/Windows%20%7C%20Linux%20%7C%20macOS-x64%20%7C%20arm64-30343F?style=flat-square">
   <img alt="Установщик для Windows около 3,8 МБ" src="https://img.shields.io/badge/setup-3.8%20MB-30343F?style=flat-square">
   <a href="LICENSE"><img alt="Лицензия MIT" src="https://img.shields.io/badge/license-MIT-30343F?style=flat-square"></a>
 </p>
@@ -38,7 +38,7 @@
 - **Бережно с секретами.** Пароли — в хранилище ОС, парольные фразы не сохраняются, в журнал не попадает ни то, ни другое; у интерфейса нет доступа к файловой системе.
 - **Лёгкий.** Ядро на Rust в системном WebView: v26.12.2 — это установщик на 4,8 МБ для Windows и `tar.gz` на 7,6 МБ для Linux.
 
-Пока нет: macOS, jump-хостов, проброса портов, двухфакторного входа, подписанных сборок.
+Пока нет: jump-хостов, проброса портов, двухфакторного входа, подписанных сборок.
 
 ## Установка
 
@@ -66,6 +66,16 @@
 
 Удалить Kite можно в **Параметры → Приложения**; portable-копия удаляется вместе с папкой.
 
+### macOS
+
+- `Kite-v…-macos-arm64.dmg`: откройте и перетащите **Kite** в **Программы**. Apple Silicon (M1 и новее), macOS 11 или новее.
+
+Пока приложение не нотаризовано, при первом запуске macOS пишет, что не может проверить разработчика. Откройте **Системные настройки → Конфиденциальность и безопасность** и нажмите **Всё равно открыть** либо выполните `xattr -dr com.apple.quarantine /Applications/Kite.app`.
+
+Пароли и парольные фразы ключей хранятся в связке ключей macOS; после замены Kite новой версией macOS может ещё раз спросить, можно ли Kite ими пользоваться. Агент OpenSSH Kite находит через `SSH_AUTH_SOCK`, macOS задаёт его сама. Локальный терминал запускает `$SHELL` (по умолчанию zsh) как оболочку входа. В сочетаниях клавиш ⌘ вместо Ctrl и ⌥ вместо Alt; Ctrl остаётся терминалу (Ctrl C прерывает).
+
+О новой версии Kite сообщает сам и открывает страницу выпуска: скачайте новый dmg и снова перетащите **Kite** в **Программы** с заменой старого. Чтобы удалить, перенесите **Kite** из **Программ** в Корзину.
+
 ## Документация
 
 [Руководство, горячие клавиши, настройки, формат импорта, архитектура](docs/README.ru.md).
@@ -74,7 +84,7 @@
 
 - Оболочка [Tauri 2](https://tauri.app), ядро на Rust (`src-tauri/`)
 - Интерфейс на Vue 3 + TypeScript + Vite (`ui/`), терминал [xterm.js](https://xtermjs.org)
-- Windows (WebView2) и Linux (WebKitGTK)
+- Windows (WebView2), Linux (WebKitGTK) и macOS (WKWebView)
 
 ## Разработка
 

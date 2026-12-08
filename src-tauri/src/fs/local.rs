@@ -1,5 +1,5 @@
 //! "This PC": the local file system. Blocking calls; the IPC layer runs them on the blocking pool.
-//! Windows paths are `C:\folder` with any drive the system has; Linux paths start at `/`.
+//! Windows paths are `C:\folder` with any drive the system has; Linux and macOS paths start at `/`.
 
 use std::{
     fs,
@@ -9,6 +9,10 @@ use std::{
 
 use super::{Entry, MAX_TEXT, TextFile, io_error};
 use crate::error::{Error, Result};
+
+/// Local names that differ only in case are one file: NTFS, and APFS as macOS formats it by default.
+/// A case-sensitive APFS volume is rare; folding there only refuses more, never overwrites.
+pub const FOLDS_CASE: bool = cfg!(any(windows, target_os = "macos"));
 
 pub fn home() -> String {
     crate::ssh::keys::home().to_string_lossy().into_owned()
@@ -176,14 +180,30 @@ fn check_name(_: &str) -> Result<()> {
 }
 
 /// Never replaces: `rename` on Windows would overwrite a file silently. Changing only the case
-/// of a name on Windows is the same file and is allowed.
+/// of a name on a folder that ignores case is the same file and is allowed.
 pub fn rename(from: &str, to: &str) -> Result<()> {
     check_name(to)?;
-    let same = cfg!(windows) && from.to_lowercase() == to.to_lowercase();
+    let same = FOLDS_CASE && from.to_lowercase() == to.to_lowercase() && same_file(from, to);
     if !same && fs::symlink_metadata(to).is_ok() {
         return Err(Error::Eexist { path: to.into() });
     }
     move_no_replace(from, to).map_err(|e| if e.kind() == std::io::ErrorKind::AlreadyExists { Error::Eexist { path: to.into() } } else { io_error(&e, from) })
+}
+
+/// NTFS always ignores case.
+#[cfg(windows)]
+fn same_file(_: &str, _: &str) -> bool {
+    true
+}
+
+/// A case-sensitive APFS volume holds `a.txt` and `A.txt` as two files: only the same inode is a case change.
+#[cfg(not(windows))]
+fn same_file(a: &str, b: &str) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (fs::symlink_metadata(a), fs::symlink_metadata(b)) {
+        (Ok(a), Ok(b)) => a.dev() == b.dev() && a.ino() == b.ino(),
+        _ => false,
+    }
 }
 
 /// The check above can race with a file that appears meanwhile; on Windows the move itself refuses
@@ -198,14 +218,14 @@ fn move_no_replace(from: &str, to: &str) -> std::io::Result<()> {
     if ok != 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
 }
 
-/// POSIX `rename` replaces; `renameat2(RENAME_NOREPLACE)` is Linux-only and not on every
-/// filesystem, so the check above stays the guard here.
+/// POSIX `rename` replaces; `renameat2(RENAME_NOREPLACE)` and `renamex_np(RENAME_EXCL)` are per-OS
+/// and not on every filesystem, so the check above stays the guard here.
 #[cfg(not(windows))]
 fn move_no_replace(from: &str, to: &str) -> std::io::Result<()> {
     fs::rename(from, to)
 }
 
-/// To the system's recycle bin (Windows) or trash folder (Linux).
+/// To the system's recycle bin (Windows) or trash folder (Linux, macOS).
 pub fn trash(paths: &[String]) -> Result<()> {
     for p in paths {
         fs::symlink_metadata(p).map_err(|e| io_error(&e, p))?;
@@ -234,7 +254,7 @@ pub fn read_text(path: &str) -> Result<TextFile> {
     Ok(TextFile::from_bytes(&data))
 }
 
-/// Drive roots that exist now: `C:\`, `D:\`, a mapped network drive; `/` on Linux.
+/// Drive roots that exist now: `C:\`, `D:\`, a mapped network drive; `/` on Linux and macOS.
 #[cfg(windows)]
 pub fn drives() -> Vec<String> {
     // SAFETY: no arguments, returns a bit mask.
@@ -245,6 +265,31 @@ pub fn drives() -> Vec<String> {
 #[cfg(not(windows))]
 pub fn drives() -> Vec<String> {
     vec!["/".into()]
+}
+
+#[cfg(all(test, not(windows)))]
+mod unix_tests {
+    use super::*;
+
+    #[test]
+    fn rename_changes_case_and_never_replaces() {
+        let root = std::env::temp_dir().join(format!("kite-fs-case-{}", std::process::id()));
+        let at = |n: &str| root.join(n).to_string_lossy().into_owned();
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("a.txt"), b"a").unwrap();
+        fs::write(root.join("b.txt"), b"b").unwrap();
+        rename(&at("a.txt"), &at("A.txt")).unwrap();
+        let names: Vec<String> = list(&at("")).unwrap().into_iter().map(|e| e.name).collect();
+        assert!(names.contains(&"A.txt".to_owned()) && !names.contains(&"a.txt".to_owned()), "{names:?}");
+        assert!(matches!(rename(&at("A.txt"), &at("b.txt")), Err(Error::Eexist { .. })));
+        // Another file in another case: refused where the folder ignores case, a new name where it does not.
+        let other = rename(&at("A.txt"), &at("B.txt"));
+        assert_eq!(fs::read(root.join("b.txt")).unwrap(), b"b");
+        if FOLDS_CASE && fs::metadata(root.join("B.TXT")).is_ok() {
+            assert!(matches!(other, Err(Error::Eexist { .. })));
+        }
+        fs::remove_dir_all(&root).unwrap();
+    }
 }
 
 #[cfg(all(test, windows))]

@@ -30,7 +30,8 @@ ring = "0.17"
 keyring = "4.2.0"
 tauri-plugin-dialog = "=2.8.4"
 trash = "=5.3.0"
-notify = { version = "=8.2.2", default-features = false }
+# macos_fsevent is the macOS backend; it does nothing on Windows and Linux.
+notify = { version = "=8.2.2", default-features = false, features = ["macos_fsevent"] }
 portable-pty = "=0.9.0"
 bytes = "1"
 tauri-plugin-updater = { version = "=2.14.1", default-features = false, features = ["rustls-tls", "system-proxy"] }

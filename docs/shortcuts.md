@@ -4,6 +4,8 @@
 
 **F1** shows this list in the app. Pane keys work while files are visible, not in terminal-only view. Also: **Alt 1 / 2 / 3** works like Ctrl, **Ctrl F5** refreshes, the mouse back button goes back.
 
+On macOS read ⌘ for Ctrl and ⌥ for Alt (the app shows them so); Ctrl keeps its terminal and text-field meanings, so Ctrl C always interrupts and ⌘C copies. ⌘Q asks before closing, like the close button. Hidden files are ⌘⇧. as in the Finder: ⌘H hides Kite.
+
 ## Window
 
 | Keys | Action |

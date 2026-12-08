@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { tr } from '../i18n';
 import { copyText, fmtSpeed } from '../util/format';
-import { LOCAL_WIN } from '../util/paths';
+import { LOCAL_MAC, LOCAL_WIN } from '../util/paths';
 import { ui } from '../state/prefs';
 import { toast } from '../state/overlay';
 import { toggleLog } from '../state/log';
@@ -16,7 +16,7 @@ import QueueWin from './QueueWin.vue';
 // v26.11.0 shows as v26.11; a build not from the tag adds its commit: v26.11 · a1b2c3d.
 const VERSION = __APP_VERSION__, SHORT = 'v' + VERSION.replace(/\.0$/, '') + (__APP_COMMIT__ ? ' · ' + __APP_COMMIT__ : '');
 async function copyVersion() {
-  await copyText(`Kite v${VERSION}${__APP_COMMIT__ ? ' (' + __APP_COMMIT__ + ')' : ''} · ${LOCAL_WIN ? 'Windows' : 'Linux'} x64`);
+  await copyText(`Kite v${VERSION}${__APP_COMMIT__ ? ' (' + __APP_COMMIT__ + ')' : ''} · ${LOCAL_WIN ? 'Windows x64' : LOCAL_MAC ? 'macOS arm64' : 'Linux x64'}`);
   toast('Версия скопирована', 'ok', null, 1800);
 }
 </script>

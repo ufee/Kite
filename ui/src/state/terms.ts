@@ -8,6 +8,7 @@ import { backend, isBackendError, type PtyExit, type Src } from '../backend';
 import { tr } from '../i18n';
 import { copyText, sleep } from '../util/format';
 import { childOf, isLocal, LOCAL_WIN, parentOf } from '../util/paths';
+import { modKey } from '../util/kbd';
 import { settings, theme, ui } from './prefs';
 import { toast } from './overlay';
 import { label, srvBy } from './servers';
@@ -67,7 +68,7 @@ export function shellName() {
 
 /** Keys the app handles even when the terminal has focus: xterm must not send them to the shell. */
 export function appKey(e: KeyboardEvent): boolean {
-  const ctrl = e.ctrlKey || e.metaKey;
+  const ctrl = modKey(e);
   if (ctrl && !e.shiftKey && ['KeyK', 'KeyP', 'KeyB', 'Comma', 'Backquote'].includes(e.code)) return true;
   if ((ctrl || e.altKey) && !e.shiftKey && ['Digit1', 'Digit2', 'Digit3'].includes(e.code)) return true;
   return false;
@@ -104,7 +105,8 @@ function makeView(t: Term): View {
     if (e.type !== 'keydown') return true;
     if (appKey(e)) return false;
     // Ctrl C copies when something is selected, otherwise it is an interrupt for the shell.
-    if ((e.ctrlKey || e.metaKey) && e.code === 'KeyC' && xt.hasSelection()) {
+    // On macOS ⌘C copies and Ctrl C is always the interrupt.
+    if (modKey(e) && e.code === 'KeyC' && xt.hasSelection()) {
       copyText(xt.getSelection()); xt.clearSelection(); e.preventDefault(); return false;
     }
     return true;

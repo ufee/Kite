@@ -204,7 +204,7 @@ export interface Unlisten { (): void }
 
 export interface Backend {
   readonly kind: 'mock' | 'tauri';
-  readonly platform: 'windows' | 'linux';
+  readonly platform: 'windows' | 'linux' | 'macos';
 
   // SSH
   sshConnect(server: Server, user: string): Promise<void>;

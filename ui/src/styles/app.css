@@ -81,6 +81,10 @@ svg { flex: none; display: block; }
 .titlebar { height: 40px; flex: none; display: grid; grid-template-columns: minmax(84px,1fr) minmax(0,452px) minmax(max-content,1fr); column-gap: 12px; align-items: center; background: var(--side); }
 .tb-left { display: flex; align-items: center; gap: 10px; padding-left: 10px; }
 .tb-right { display: flex; justify-content: flex-end; align-items: center; }
+/* macOS: the traffic lights take the left 78px, with no logo or name; no caption buttons on the right. */
+.titlebar.mac { grid-template-columns: minmax(78px,1fr) minmax(0,452px) minmax(max-content,1fr); }
+.titlebar.mac .tb-left { padding-left: 78px; }
+.titlebar.mac .tb-right { padding-right: 8px; }
 .brand { font-weight: 600; letter-spacing: -.01em; }
 .tb-mid { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .tb-mid .ibtn { flex: none; }

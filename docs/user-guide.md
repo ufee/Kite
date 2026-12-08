@@ -25,7 +25,7 @@ While the list is empty, **Import** under **Add server** brings in a [servers.js
 ### Logging in
 
 - **Key** (recommended). Kite uses the OpenSSH agent and the keys in `~/.ssh`. An encrypted key asks for its passphrase once; tick **Add to the OpenSSH agent** and ssh, git and Kite stop asking. Kite never stores passphrases.
-- **Password.** For the default user, saved in Windows Credential Manager or the Linux Secret Service, never in Kite files.
+- **Password.** For the default user, saved in Windows Credential Manager, the Linux Secret Service or the macOS Keychain, never in Kite files.
 - **Add my SSH key.** Enter the password once: Kite logs in, appends your public key to `authorized_keys`, checks a key login and forgets the password.
 
 Two-factor logins (more than one prompt) are not supported.
@@ -84,7 +84,7 @@ The forwarded agent only lists keys and signs, and only while the copy runs. Dur
 
 ## Terminal
 
-The terminal panel holds tabs: a local shell (on Windows PowerShell 7, Windows PowerShell or Command Prompt, on Linux `$SHELL` or the one set in the settings) or a server shell. **Ctrl `** shows or hides it.
+The terminal panel holds tabs: a local shell (on Windows PowerShell 7, Windows PowerShell or Command Prompt, on Linux and macOS `$SHELL` or the one set in the settings) or a server shell. **Ctrl `** shows or hides it.
 
 - **Terminal here** in a pane opens a tab in that folder.
 - A closed connection shows the reason; **Enter** reconnects.

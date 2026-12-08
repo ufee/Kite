@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { tr } from '../i18n';
 import { fmtDate, fmtSize } from '../util/format';
 import { isLocal } from '../util/paths';
+import { kbd } from '../util/kbd';
 import { ui } from '../state/prefs';
 import { openMenu } from '../state/overlay';
 import { label, srvBy, srvTitle } from '../state/servers';
@@ -77,10 +78,10 @@ const isGhost = (name: string) => !!ui.dnd && ui.dnd.from === props.i && ui.dnd.
         <Icon n="user" s="s" />{{ p.user }}<Icon n="chev" s="xs" class="faint" />
       </button>
       <div class="pathbox" :class="{ err: p.pathErr }">
-        <input v-model="p.input" class="path-in" spellcheck="false" :placeholder="inDrives(i) ? tr('Этот ПК') : undefined" :title="p.pathErr || tr('Путь') + ' · Ctrl L'" @keydown="pathKey(i, $event)" @blur="pathBlur(i)" @focus="focusSel">
+        <input v-model="p.input" class="path-in" spellcheck="false" :placeholder="inDrives(i) ? tr('Этот ПК') : undefined" :title="p.pathErr || tr('Путь') + ' · ' + kbd('Ctrl L')" @keydown="pathKey(i, $event)" @blur="pathBlur(i)" @focus="focusSel">
         <button class="copy" :class="{ done: ui.copied === i }" :title="tr(ui.copied === i ? 'Скопировано' : 'Копировать путь')" @click="copyPath(i)"><Icon :n="ui.copied === i ? 'check' : 'copy'" s="s" /></button>
       </div>
-      <button class="ibtn" :title="tr('Обновить') + ' · Ctrl R'" @click="refresh(i)"><Icon n="refresh" :class="{ 'spin-once': p.spin }" /></button>
+      <button class="ibtn" :title="tr('Обновить') + ' · ' + kbd('Ctrl R')" @click="refresh(i)"><Icon n="refresh" :class="{ 'spin-once': p.spin }" /></button>
       <button class="ibtn" :title="tr('Терминал в этой папке')" @click="termHere(i)"><Icon n="term" /></button>
       <button class="ibtn" :title="tr('Колонки и вид')" @click="openMenu('cols', $event, { i }, 'right')"><Icon n="sliders" /></button>
     </div>

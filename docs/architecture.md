@@ -2,7 +2,7 @@
 
 **English** · [Русский](architecture.ru.md)
 
-Two parts in one process: a Rust core (`src-tauri/`) that does all network and disk work, and a Vue 3 interface (`ui/`) in the system WebView (WebView2 on Windows, WebKitGTK on Linux). They talk over Tauri IPC: the UI calls commands, the core sends events.
+Two parts in one process: a Rust core (`src-tauri/`) that does all network and disk work, and a Vue 3 interface (`ui/`) in the system WebView (WebView2 on Windows, WebKitGTK on Linux, WKWebView on macOS). They talk over Tauri IPC: the UI calls commands, the core sends events.
 
 ```
 ui/ (Vue 3, TypeScript)          src-tauri/ (Rust, Tauri 2)

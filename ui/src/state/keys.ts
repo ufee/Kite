@@ -7,18 +7,21 @@ import {
 } from './panes';
 import { focusSearch, setView, toggleSide, toggleTerm } from './layout';
 import { closePalette, openKeys, openPalette, openSettings, pal } from './palette';
+import { HIDDEN_KEY, modKey } from '../util/kbd';
+import { LOCAL_MAC } from '../util/paths';
 
+/** Written with Ctrl and Alt: `kbd()` turns them into ⌘ and ⌥ on macOS where they are shown. */
 export const HOTKEYS: Record<string, string> = {
   'Серверы, папки, команды': 'Ctrl K', 'Поиск серверов': 'Ctrl P', 'Свернуть панель серверов': 'Ctrl B',
   'Только файлы · оба · только терминал': 'Ctrl 1 / 2 / 3', 'Показать или скрыть терминал': 'Ctrl `',
   'Другая панель': 'Tab', 'Открыть': 'Enter', 'Просмотр': 'F3', 'Редактировать': 'F4', 'Наверх': 'Backspace', 'Назад': 'Alt ←',
   'Передать в другую панель': 'F5', 'Переместить в другую панель': 'F6', 'Переименовать': 'F2', 'Новая папка': 'F7', 'Удалить': 'Del',
-  'Выделить всё': 'Ctrl A', 'Править путь': 'Ctrl L', 'Обновить': 'Ctrl R', 'Поменять панели местами': 'Ctrl U', 'Скрытые файлы': 'Ctrl H',
+  'Выделить всё': 'Ctrl A', 'Править путь': 'Ctrl L', 'Обновить': 'Ctrl R', 'Поменять панели местами': 'Ctrl U', 'Скрытые файлы': HIDDEN_KEY,
   'Открыть сервер в другой панели': 'Ctrl + щелчок', 'Переместить перетаскиванием': 'Shift + перетащить', 'Настройки': 'Ctrl ,',
 };
 
 export function onKey(e: KeyboardEvent) {
-  const k = e.key, ctrl = e.ctrlKey || e.metaKey, target = e.target as Element | null;
+  const k = e.key, ctrl = modKey(e), target = e.target as Element | null;
   const inField = !!target?.closest?.('input, textarea, select');
   if (ctrl && e.code === 'KeyK') { e.preventDefault(); if (pal.open) closePalette(); else openPalette(); return; }
   if (ctrl && e.code === 'KeyP') { e.preventDefault(); closePalette(); focusSearch(); return; }
@@ -74,7 +77,9 @@ function paneKey(e: KeyboardEvent, ctrl: boolean) {
     case 'KeyA': handled(); p.sel = list.map(r => r.name); return;
     case 'KeyR': handled(); refresh(i); return;
     case 'KeyU': handled(); swapPanes(); return;
-    case 'KeyH': handled(); ui.hidden = !ui.hidden; return;
+    // macOS leaves ⌘H to the system (hide the app) and toggles hidden files with ⌘⇧. as the Finder does.
+    case 'KeyH': if (!LOCAL_MAC) { handled(); ui.hidden = !ui.hidden; } return;
+    case 'Period': if (LOCAL_MAC && e.shiftKey) { handled(); ui.hidden = !ui.hidden; } return;
     case 'KeyL': handled(); document.querySelector<HTMLInputElement>(`[data-pane="${i}"] .path-in`)?.focus(); return;
   }
 }

@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://github.com/ufee/Kite/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/ufee/Kite?style=flat-square&label=release&color=D4422B"></a>
-  <img alt="Windows and Linux, x64" src="https://img.shields.io/badge/Windows%20%7C%20Linux-x64-30343F?style=flat-square">
+  <img alt="Windows and Linux, x64; macOS, Apple Silicon" src="https://img.shields.io/badge/Windows%20%7C%20Linux%20%7C%20macOS-x64%20%7C%20arm64-30343F?style=flat-square">
   <img alt="Windows installer of about 3.8 MB" src="https://img.shields.io/badge/setup-3.8%20MB-30343F?style=flat-square">
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-30343F?style=flat-square"></a>
 </p>
@@ -38,7 +38,7 @@
 - **Careful with secrets.** Passwords live in the OS keychain, passphrases are never stored, neither reaches the log; the interface has no file system access.
 - **Small.** A Rust core in the system WebView: v26.12.2 is a 4.8 MB installer on Windows and a 7.6 MB `tar.gz` on Linux.
 
-Not there yet: macOS, jump hosts, port forwarding, two-factor logins, signed builds.
+Not there yet: jump hosts, port forwarding, two-factor logins, signed builds.
 
 ## Install
 
@@ -66,6 +66,16 @@ Kite finds the OpenSSH agent through `SSH_AUTH_SOCK`, like `ssh` does. If **Sett
 
 To remove Kite, uninstall it in **Settings → Apps**; a portable copy goes away with its folder.
 
+### macOS
+
+- `Kite-v…-macos-arm64.dmg`: open it and drag **Kite** to **Applications**. Apple Silicon (M1 and later), macOS 11 or newer.
+
+The app is not notarized yet: on the first launch macOS says it cannot verify the developer. Open **System Settings → Privacy & Security** and choose **Open Anyway**, or run `xattr -dr com.apple.quarantine /Applications/Kite.app`.
+
+Passwords and key passphrases are kept in the macOS Keychain; after you replace Kite with a new version macOS may ask once more whether Kite may use them. Kite finds the OpenSSH agent through `SSH_AUTH_SOCK`, which macOS sets up itself. The local terminal runs `$SHELL` (zsh by default) as a login shell. Shortcuts use ⌘ where Windows and Linux use Ctrl, and ⌥ for Alt; Ctrl stays with the terminal (Ctrl C interrupts).
+
+Kite tells you about a new version and opens its release page: download the new dmg and drag **Kite** to **Applications** again, replacing the old one. To remove it, move **Kite** from **Applications** to the Bin.
+
 ## Documentation
 
 [User guide, shortcuts, settings, import format, architecture](docs/README.md).
@@ -74,7 +84,7 @@ To remove Kite, uninstall it in **Settings → Apps**; a portable copy goes away
 
 - [Tauri 2](https://tauri.app) shell, Rust core (`src-tauri/`)
 - Vue 3 + TypeScript + Vite interface (`ui/`), [xterm.js](https://xtermjs.org) terminal
-- Windows (WebView2) and Linux (WebKitGTK)
+- Windows (WebView2), Linux (WebKitGTK) and macOS (WKWebView)
 
 ## Development
 

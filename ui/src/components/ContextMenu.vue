@@ -4,6 +4,7 @@ import type { Entry } from '../backend';
 import { tr } from '../i18n';
 import { copyText } from '../util/format';
 import { isLocal } from '../util/paths';
+import { HIDDEN_KEY, kbd } from '../util/kbd';
 import { ui } from '../state/prefs';
 import { act, menu, toast } from '../state/overlay';
 import { collapseAllGroups, disconnect, recent, srvBy, srvState, toggleGroup } from '../state/servers';
@@ -38,7 +39,7 @@ function copyHost() {
         <span class="mi-check"><Icon v-if="pane.src === id" n="check" s="s" /></span><span class="lead"><span class="dot" :class="srvState(id)"></span></span>{{ srvBy(id)!.code }}<span class="mi-note">{{ srvBy(id)!.description }}</span>
       </button>
       <div class="sep"></div>
-      <button class="mi" @click="act(() => openPalette(d.i))"><span class="mi-check"></span>{{ tr('Все серверы…') }}<span class="mi-note">Ctrl K</span></button>
+      <button class="mi" @click="act(() => openPalette(d.i))"><span class="mi-check"></span>{{ tr('Все серверы…') }}<span class="mi-note">{{ kbd('Ctrl K') }}</span></button>
     </template>
 
     <template v-else-if="menu.key === 'user' && pane && srv">
@@ -58,7 +59,7 @@ function copyHost() {
         <span class="mi-check"><Icon v-if="ui.cols[c.k]" n="check" s="s" /></span>{{ tr(c.t) }}
       </button>
       <div class="sep"></div>
-      <button class="mi" @click="ui.hidden = !ui.hidden"><span class="mi-check"><Icon v-if="ui.hidden" n="check" s="s" /></span>{{ tr('Скрытые файлы') }}<span class="mi-note">Ctrl H</span></button>
+      <button class="mi" @click="ui.hidden = !ui.hidden"><span class="mi-check"><Icon v-if="ui.hidden" n="check" s="s" /></span>{{ tr('Скрытые файлы') }}<span class="mi-note">{{ kbd(HIDDEN_KEY) }}</span></button>
     </template>
 
     <template v-else-if="menu.key === 'row' && pane">
@@ -88,7 +89,7 @@ function copyHost() {
 
     <template v-else-if="menu.key === 'blank'">
       <button v-if="!inDrives(d.i)" class="mi" @click="act(() => newFolder(d.i))"><span class="mi-check"></span>{{ tr('Новая папка') }}<span class="mi-note">F7</span></button>
-      <button class="mi" @click="act(() => refresh(d.i))"><span class="mi-check"></span>{{ tr('Обновить') }}<span class="mi-note">Ctrl R</span></button>
+      <button class="mi" @click="act(() => refresh(d.i))"><span class="mi-check"></span>{{ tr('Обновить') }}<span class="mi-note">{{ kbd('Ctrl R') }}</span></button>
       <template v-if="!inDrives(d.i)">
         <button class="mi" @click="act(() => termHere(d.i))"><span class="mi-check"></span>{{ tr('Терминал здесь') }}</button>
         <button class="mi" @click="act(() => copyEntryPath(d.i))"><span class="mi-check"></span>{{ tr('Копировать путь') }}</button>

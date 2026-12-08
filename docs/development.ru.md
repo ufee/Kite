@@ -6,7 +6,7 @@
 
 - Node.js 22.12+
 - Стабильный Rust и [зависимости Tauri](https://tauri.app/start/prerequisites/) (только для десктопного приложения)
-- Windows 10 или 11 с WebView2 либо Linux с WebKitGTK 4.1: в Debian и Ubuntu `libwebkit2gtk-4.1-dev libxdo-dev librsvg2-dev build-essential`, в Arch `webkit2gtk-4.1 base-devel`
+- Windows 10 или 11 с WebView2 либо Linux с WebKitGTK 4.1: в Debian и Ubuntu `libwebkit2gtk-4.1-dev libxdo-dev librsvg2-dev build-essential`, в Arch `webkit2gtk-4.1 base-devel`; либо macOS 11+ на Apple Silicon с Xcode Command Line Tools
 
 ## Команды
 
@@ -17,6 +17,7 @@ npm run dev     # десктопное приложение с горячей п
 npm run check   # проверка типов интерфейса
 npm run build   # релизная сборка; в Windows ещё и установщик NSIS
 npx tauri build --bundles appimage   # AppImage для Linux; scripts/package.sh добавляет tar.gz
+npx tauri build --bundles app        # Kite.app для macOS с ad-hoc подписью; scripts/package-macos.sh упаковывает dmg (нужны dmgbuild 2.0.0 и macOS 15+)
 ```
 
 `npm run dev` и сборки сначала запускают `scripts/third-party.mjs`; голому `cargo` в `src-tauri/` он нужен один раз: среди ресурсов сборки есть `THIRD_PARTY_LICENSES.txt`.
@@ -41,7 +42,7 @@ cargo test --locked
 На каждый push в `main` и каждый pull request:
 
 1. Поиск секретов.
-2. Сборка интерфейса, генерация лицензий сторонних пакетов (`scripts/third-party.mjs`), Clippy и тесты на Windows и на Linux.
+2. Сборка интерфейса, генерация лицензий сторонних пакетов (`scripts/third-party.mjs`), Clippy и тесты на Windows, Linux и macOS.
 
 ## Релиз
 
@@ -52,5 +53,6 @@ cargo test --locked
    - `Kite-v<версия>-setup.exe` — установщик NSIS для текущего пользователя;
    - `Kite-v<версия>-portable.zip` — `Kite.exe` с `data\.kite-portable` (`scripts/package.ps1`);
    - `Kite-v<версия>-amd64.AppImage` и `Kite-v<версия>-amd64.tar.gz` — `Kite/kite` без маркера переносного режима (`scripts/package.sh`);
+   - `Kite-v<версия>-macos-arm64.dmg` — `Kite.app` с ad-hoc подписью, без нотаризации, в окне с фоном `brand/dmg-background.svg` (рядом лежат PNG из него) и стрелкой к «Программам» (`scripts/package-macos.sh` с dmgbuild и `scripts/dmg-settings.py`; сборщик dmg в Tauri управляет Finder через AppleScript и на CI падает по таймауту). Необязателен: если сборка macOS упала, релиз выходит без него, с предупреждением в запуске и строкой в заметках, а Mac остаются на своей версии;
    - `SHA256SUMS.txt` на все файлы.
 5. Проверь черновик и опубликуй.

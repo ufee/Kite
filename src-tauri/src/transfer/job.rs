@@ -202,9 +202,9 @@ impl Run<'_> {
     }
 
     /// Entries this PC cannot take as they are: names Windows reads as paths or devices, and names
-    /// that differ only in case (one file there). Each one is logged and left out with what is under it.
+    /// that differ only in case (one file on Windows and macOS). Each one is logged and left out with what is under it.
     fn unfit(&self, from: &Side, src: &str, nodes: Vec<io::Node>) -> (Vec<io::Node>, Option<Error>) {
-        let fold = cfg!(windows);
+        let fold = crate::fs::local::FOLDS_CASE;
         let mut seen: std::collections::HashMap<String, Kind> = std::collections::HashMap::new();
         let mut cut: Vec<String> = Vec::new();
         let mut first = None;

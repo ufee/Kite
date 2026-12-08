@@ -1,4 +1,4 @@
-/* The frameless window: caption buttons, close confirmation, showing the window once painted. */
+/* The frameless window (macOS: the system traffic lights over our title bar): caption buttons, close confirmation, showing the window once painted. */
 import { watch } from 'vue';
 import { isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';

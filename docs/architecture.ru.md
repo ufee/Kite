@@ -2,7 +2,7 @@
 
 [English](architecture.md) · **Русский**
 
-Две части в одном процессе: ядро на Rust (`src-tauri/`) делает всю работу с сетью и диском, интерфейс на Vue 3 (`ui/`) работает в системном WebView (WebView2 в Windows, WebKitGTK в Linux). Общаются через IPC Tauri: интерфейс вызывает команды, ядро шлёт события.
+Две части в одном процессе: ядро на Rust (`src-tauri/`) делает всю работу с сетью и диском, интерфейс на Vue 3 (`ui/`) работает в системном WebView (WebView2 в Windows, WebKitGTK в Linux, WKWebView в macOS). Общаются через IPC Tauri: интерфейс вызывает команды, ядро шлёт события.
 
 ```
 ui/ (Vue 3, TypeScript)          src-tauri/ (Rust, Tauri 2)

@@ -1,6 +1,7 @@
 //! The external programs a file opens in: the system text editor, Notepad++, VS Code.
 //!
-//! "System" is the program plain text opens with (`.txt` on Windows, `text/plain` on Linux), never the file's own association:
+//! "System" is the program plain text opens with (`.txt` on Windows, `text/plain` on Linux, the default
+//! text editor on macOS), never the file's own association:
 //! opening `deploy.bat` or `run.py` with its association would run it on this PC.
 
 use std::{
@@ -70,7 +71,20 @@ fn find(editor: &str) -> Option<PathBuf> {
     }
 }
 
-#[cfg(not(windows))]
+/// An app started from the Finder gets a short PATH without `/usr/local/bin`: the app bundle is looked up too.
+#[cfg(target_os = "macos")]
+fn find(editor: &str) -> Option<PathBuf> {
+    match editor {
+        "code" => on_path("code").or_else(|| {
+            let bin = Path::new("Visual Studio Code.app/Contents/Resources/app/bin/code");
+            let home = std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Applications"));
+            [Some(PathBuf::from("/Applications")), home].into_iter().flatten().find_map(|d| exists(d.join(bin)))
+        }),
+        _ => None,
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn find(editor: &str) -> Option<PathBuf> {
     match editor {
         "code" => on_path("code"),
@@ -114,9 +128,16 @@ fn txt_editor() -> Option<PathBuf> {
     exists(p)
 }
 
+/// `open -t` takes the default text editor of LaunchServices whatever the file's type: plain `open`
+/// would pick the file's own app and could run a script.
+#[cfg(target_os = "macos")]
+fn system(file: &Path) -> Result<String> {
+    spawn_with(Path::new("/usr/bin/open"), &["-t"], file).map(|_| "open -t".into()).map_err(|e| Error::Einval { reason: e.to_string() })
+}
+
 /// The program plain text opens with, as `.txt` on Windows: `xdg-open` on the copy would pick the
 /// file's own type and could run a script.
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn system(file: &Path) -> Result<String> {
     let fail = || Error::Einval { reason: "no text editor found".into() };
     let desktop = Command::new("xdg-mime")

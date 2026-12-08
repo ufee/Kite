@@ -3,7 +3,7 @@ import { computed, shallowRef } from 'vue';
 import { backend, isBackendError, type ConflictPolicy, type Endpoint, type Entry, type ServerId, type TransferItem } from '../backend';
 import { tr } from '../i18n';
 import { objs } from '../util/format';
-import { childOf, isLocal, LOCAL_WIN, within } from '../util/paths';
+import { childOf, isLocal, LOCAL_FOLDS_CASE, within } from '../util/paths';
 import { settings, ui } from './prefs';
 import { ask, toast } from './overlay';
 import { label } from './servers';
@@ -76,8 +76,8 @@ export async function transfer(from: Endpoint, entries: Entry[], to: Endpoint, m
     if (within(from.src, childOf(from.src, from.path, e.name), to.path)) { toast(tr('Нельзя поместить {n} в саму себя', { n: e.name }), 'bad'); return; }
   }
   let policy: ConflictPolicy | 'ask' = settings.conflict;
-  // Windows folders ignore case: `Readme.md` lands on `README.md`.
-  const fold = LOCAL_WIN && isLocal(to.src);
+  // Windows and macOS folders ignore case: `Readme.md` lands on `README.md`.
+  const fold = LOCAL_FOLDS_CASE && isLocal(to.src);
   const same = (a: string, b: string) => (fold ? a.toLowerCase() === b.toLowerCase() : a === b);
   try {
     const target = await backend.fsList(to.src as string, to.user, to.path);

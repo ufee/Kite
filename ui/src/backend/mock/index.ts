@@ -11,7 +11,7 @@ import type {
 import type { Store } from '../store';
 import { isBackendError } from '../types';
 import { fmtSize, MB, objs, sleep } from '../../util/format';
-import { baseName, childOf, homeOf, isLocal, LOCAL_WIN, parentOf, within } from '../../util/paths';
+import { baseName, childOf, homeOf, isLocal, LOCAL_MAC, LOCAL_WIN, parentOf, within } from '../../util/paths';
 import { tr } from '../../i18n';
 import { DEMO_AGENT_KEYS, DEMO_GROUPS, DEMO_KEYS, DEMO_SERVERS, LOCAL_HOME_WIN, ld, rd, SAMPLE_TEXT, type DemoServer } from './data';
 import { fail, fingerprint, hash, MockFs } from './fs';
@@ -49,7 +49,7 @@ const copyServer = (s: Server): Server => ({
 
 export class MockBackend implements Backend {
   readonly kind: 'mock' | 'tauri' = 'mock';
-  readonly platform = LOCAL_WIN ? ('windows' as const) : ('linux' as const);
+  readonly platform = LOCAL_WIN ? ('windows' as const) : LOCAL_MAC ? ('macos' as const) : ('linux' as const);
 
   private fs = new MockFs();
   private listeners = new Map<string, Set<Listener>>();

@@ -2,6 +2,7 @@
 import { nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import type { ServerId } from '../backend';
 import { lang, tr } from '../i18n';
+import { kbd } from '../util/kbd';
 import { ui } from '../state/prefs';
 import { openMenu } from '../state/overlay';
 import { groupNames, moveGroup, servers, sideGroups, srvState, srvTitle, toggleGroup } from '../state/servers';
@@ -156,10 +157,10 @@ function startThumbDrag(e: MouseEvent) {
   <aside class="side" :class="{ docked: ui.sideDocked }" :style="{ width: sideWidth + 'px' }">
     <template v-if="!ui.collapsed">
       <div class="side-top">
-        <label class="search" :title="tr('Поиск серверов') + ' · Ctrl P'"><Icon n="search" s="s" /><input :ref="searchRef" v-model="ui.search" :placeholder="phFits ? tr('Сервер') : ''" spellcheck="false" @keydown="sideKey"></label>
+        <label class="search" :title="tr('Поиск серверов') + ' · ' + kbd('Ctrl P')"><Icon n="search" s="s" /><input :ref="searchRef" v-model="ui.search" :placeholder="phFits ? tr('Сервер') : ''" spellcheck="false" @keydown="sideKey"></label>
         <button class="ibtn" :title="tr('Добавить сервер')" @click="openServer(null)"><Icon n="plus" /></button>
         <button class="ibtn" :title="tr('Сортировка и группы')" @click="openMenu('sort', $event, {}, 'right')"><Icon n="sort" /></button>
-        <button class="ibtn" :title="tr('Скрыть серверы') + ' · Ctrl B'" @click="toggleSide"><Icon n="panel" /></button>
+        <button class="ibtn" :title="tr('Скрыть серверы') + ' · ' + kbd('Ctrl B')" @click="toggleSide"><Icon n="panel" /></button>
       </div>
       <div v-if="!servers.length && !ui.search" class="side-empty">
         <Icon n="server" class="side-empty-ico" />
@@ -182,7 +183,7 @@ function startThumbDrag(e: MouseEvent) {
             </div>
             <div class="grp-body" :class="{ closed: g.closed }"><div>
               <div v-for="s in g.items" :key="s.id" class="srv-wrap">
-                <button class="srv" :class="{ on: panes[ui.focus].src === s.id, open: paneMarks(s.id).length }" :title="srvTitle(s) + '\n' + tr('Ctrl+щелчок: в другой панели')"
+                <button class="srv" :class="{ on: panes[ui.focus].src === s.id, open: paneMarks(s.id).length }" :title="srvTitle(s) + '\n' + kbd(tr('Ctrl+щелчок: в другой панели'))"
                         :tabindex="g.closed ? -1 : 0" @click="pickServer(s.id, $event)" @contextmenu.prevent="openMenu('srv', $event, { id: s.id })">
                   <span class="lead"><span class="dot" :class="srvState(s.id)"></span></span>
                   <span class="srv-name">{{ s.code }}</span>
@@ -199,7 +200,7 @@ function startThumbDrag(e: MouseEvent) {
     <template v-else>
       <div class="side-top" style="justify-content:center">
         <button class="ibtn" :title="tr('Сортировка')" @click="openMenu('sort', $event)"><Icon n="sort" /></button>
-        <button class="ibtn" :title="tr('Показать серверы') + ' · Ctrl B'" @click="toggleSide"><Icon n="panel" /></button>
+        <button class="ibtn" :title="tr('Показать серверы') + ' · ' + kbd('Ctrl B')" @click="toggleSide"><Icon n="panel" /></button>
       </div>
       <div :ref="listRef" class="side-list scroll mini" @scroll.passive="showThumb">
         <template v-for="g in sideGroups" :key="g.name">

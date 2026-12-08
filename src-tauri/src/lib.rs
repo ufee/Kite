@@ -9,6 +9,8 @@ mod error;
 mod fs;
 mod ipc;
 mod log;
+#[cfg(target_os = "macos")]
+mod menu;
 mod portable;
 mod secrets;
 mod ssh;
@@ -55,7 +57,7 @@ pub fn run() {
         .expect("failed to build the async runtime");
     tauri::async_runtime::set(runtime.handle().clone());
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         // Must be the first plugin: a second launch raises the first window,
         // otherwise two processes would overwrite the session file. It also brings Kite back from the tray.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
@@ -70,7 +72,10 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         // Driven from Rust only (src/update.rs); the UI has no updater permissions.
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .manage(update::Pending::default())
+        .manage(update::Pending::default());
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(menu::build).on_menu_event(menu::on_event);
+    builder
         .setup(move |app| {
             let dir = match &portable {
                 Some(dir) => dir.clone(),
@@ -92,8 +97,17 @@ pub fn run() {
             app.manage(edit::Edits::new(app.handle().clone(), ssh, q, log, copies));
             // The window is built here, not from the config: a portable copy keeps the WebView data too.
             let mut conf = app.config().app.windows.iter().find(|w| w.label == "main").cloned().ok_or("no main window in the config")?;
-            // WebKitGTK keeps the paths of dropped files from the page: only Tauri's handler sees them.
+            // WebKitGTK and WKWebView keep the paths of dropped files from the page: only Tauri's handler sees them.
             conf.drag_drop_enabled = cfg!(not(windows));
+            // macOS keeps its own traffic lights over the UI's title bar; the UI drops its caption buttons there.
+            #[cfg(target_os = "macos")]
+            {
+                conf.decorations = true;
+                conf.title_bar_style = tauri::TitleBarStyle::Overlay;
+                conf.hidden_title = true;
+                // Centred in the 40 px title bar.
+                conf.traffic_light_position = Some(tauri::utils::config::LogicalPosition { x: 14.0, y: 20.0 });
+            }
             let mut builder = tauri::WebviewWindowBuilder::from_config(app, &conf)?.on_navigation(webview::own_url);
             if let Some(dir) = &portable {
                 builder = builder.data_directory(dir.join("webview"));

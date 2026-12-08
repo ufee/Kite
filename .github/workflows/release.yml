@@ -1,6 +1,6 @@
 name: Release
 
-# A tag v<version> builds the Windows and Linux files and opens a draft GitHub Release with them.
+# A tag v<version> builds the Windows, Linux and macOS files and opens a draft GitHub Release with them.
 # A manual run, or a pull request touching the packaging, builds the same files as an artifact, without a release.
 on:
   push:
@@ -10,6 +10,10 @@ on:
       - .github/workflows/release.yml
       - scripts/package.ps1
       - scripts/package.sh
+      - scripts/package-macos.sh
+      - scripts/dmg-settings.py
+      - scripts/dmgbuild-requirements.txt
+      - brand/dmg-background*
       - scripts/third-party.mjs
       - scripts/updater.mjs
       - src-tauri/tauri.conf.json
@@ -129,11 +133,62 @@ jobs:
           archive: false
           if-no-files-found: error
 
+  macos:
+    name: macOS arm64
+    # Apple Silicon runner: the build is arm64 only.
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: ${{ github.ref_type != 'tag' && 'npm' || '' }}
+          package-manager-cache: ${{ github.ref_type != 'tag' }}
+
+      # The tag itself is checked by the Windows job.
+      - name: Version
+        id: version
+        run: echo "version=$(node -p "require('./src-tauri/tauri.conf.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Install
+        run: npm ci
+
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: github.ref_type != 'tag'
+        with:
+          workspaces: src-tauri
+
+      # Third-party licenses, the UI and the core, then Kite.app signed ad hoc; the dmg is packed by the script.
+      - name: Build
+        run: npx tauri build --ci --bundles app
+
+      # dmgbuild lays out the dmg window (scripts/dmg-settings.py) without Finder; in a venv of its own,
+      # wheels only and pinned by hash with its dependencies: the dmg it makes gets the updater signature.
+      - name: dmgbuild
+        run: |
+          python3 -m venv "$RUNNER_TEMP/dmgbuild"
+          "$RUNNER_TEMP/dmgbuild/bin/pip" install --disable-pip-version-check --require-hashes --only-binary :all: -r scripts/dmgbuild-requirements.txt
+          echo "$RUNNER_TEMP/dmgbuild/bin" >> "$GITHUB_PATH"
+
+      - name: Package
+        run: scripts/package-macos.sh
+
+      # Unzipped, as on Linux: downloads as the dmg itself, named after it.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: release/Kite-v${{ steps.version.outputs.version }}-macos-arm64.dmg
+          archive: false
+          if-no-files-found: error
+
   release:
     name: Draft release
     # A pushed tag only: a manual run on a tag builds the artifact and stops there.
-    if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: [build, linux]
+    # Windows and Linux are required; a failed macOS build leaves the release without the dmg (see Draft).
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref_type == 'tag' && needs.build.result == 'success' && needs.linux.result == 'success' }}
+    needs: [build, linux, macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -175,7 +230,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.build.outputs.version }}
+          MACOS: ${{ needs.macos.result }}
         run: |
+          # Without the dmg, Macs see no update in latest.json and stay on their version (src-tauri/src/update.rs).
+          if [ "$MACOS" != success ]; then
+            echo "::warning::macOS build: $MACOS; the release goes out without the dmg"
+            printf '\nNo macOS build in this release: Macs stay on the previous version.\n' >> notes.md
+          fi
           # SignPath Foundation asks for a link to the policy on every download page.
           printf '\n---\n[Code signing policy](https://github.com/ufee/Kite#code-signing-policy)\n' >> notes.md
           gh release create "$GITHUB_REF_NAME" release/* --draft --verify-tag --title "Kite v${VERSION%.0}" --notes-file notes.md

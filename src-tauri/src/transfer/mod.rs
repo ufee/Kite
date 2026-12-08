@@ -67,9 +67,9 @@ impl End {
         self.src == LOCAL
     }
 
-    /// Names here as the file system compares them: Windows folders ignore case.
+    /// Names here as the file system compares them: Windows and macOS folders ignore case.
     fn key(&self, name: &str) -> String {
-        if cfg!(windows) && self.is_local() { name.to_lowercase() } else { name.to_owned() }
+        if crate::fs::local::FOLDS_CASE && self.is_local() { name.to_lowercase() } else { name.to_owned() }
     }
 }
 
@@ -1305,7 +1305,7 @@ mod tests {
             direct: false,
             relay: false,
         };
-        assert_eq!(item.writes(&end("local", "c:\\x"), "README.md"), cfg!(windows));
+        assert_eq!(item.writes(&end("local", "c:\\x"), "README.md"), crate::fs::local::FOLDS_CASE);
         assert!(!item.writes(&end("s1", "C:\\X"), "Readme.md"));
         let remote = Item { to: end("s1", "/srv"), ..item };
         assert!(!remote.writes(&end("s1", "/srv"), "README.md"));

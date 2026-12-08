@@ -1,4 +1,4 @@
-//! Passwords in the OS keychain: Credential Manager on Windows, Secret Service on Linux.
+//! Passwords in the OS keychain: Credential Manager on Windows, Secret Service on Linux, Keychain on macOS.
 //! One entry per server and user; the server id survives renaming, so the entry does too.
 
 use zeroize::Zeroizing;
