@@ -1,7 +1,7 @@
 /* Import and export of the server list as servers.json. Servers are matched by code. */
 import { computed } from 'vue';
-import { backend, isBackendError, type ImportServer, type Server, type ServerUser } from '../backend';
-import { lang, tr } from '../i18n';
+import { backend, isBackendError, type ImportServer, type Server, type ServerId, type ServerUser } from '../backend';
+import { lang, tr, trn } from '../i18n';
 import { collator, copyText, MB } from '../util/format';
 import { ask, closeDlg, dlg, toast } from './overlay';
 import { groupOrder, newServerId, saveServers, servers, srvByCode } from './servers';
@@ -147,20 +147,47 @@ export async function applyImport() {
   toast(tr('Импорт: {x}', { x: parts.join(', ') || tr('без изменений') }), 'ok');
 }
 
-export const exportJson = computed(() => {
-  const d = dlg.value;
-  if (d?.kind !== 'import') return '';
+/** servers.json for the given servers, in the sidebar's group order. No passwords; key paths stay out (import takes names only). */
+function serversJson(list: Server[], users = true) {
   // By code, not by the sidebar's sort: the same list gives the same file. The manual order is the list's own, so it stays.
-  const order = (list: Server[]) => (ui.sideSort === 'manual' ? list : list.sort((a, b) => collator.compare(a.code, b.code)));
-  const groups = allGroups.value.map(g => g.name).filter(n => d.data.exportGroups[n]).map(name => ({
+  const order = (l: Server[]) => (ui.sideSort === 'manual' ? l : l.sort((a, b) => collator.compare(a.code, b.code)));
+  const groups = allGroups.value.map(g => g.name).filter(n => list.some(s => s.group === n)).map(name => ({
     name,
-    servers: order(servers.filter(s => s.group === name)).map(s => ({
+    servers: order(list.filter(s => s.group === name)).map(s => ({
       code: s.code, description: s.description, host: s.host, port: s.port,
-      ...(d.data.exportUsers ? { users: s.users.map(u => ({ name: u.name, ...(u.name === s.defaultUser ? { default: true } : {}), ...(u.key !== 'auto' && !/[\\/:]/.test(u.key) ? { key: u.key } : {}) })) } : {}),
+      ...(users ? { users: s.users.map(u => ({ name: u.name, ...(u.name === s.defaultUser ? { default: true } : {}), ...(u.key !== 'auto' && !/[\\/:]/.test(u.key) ? { key: u.key } : {}) })) } : {}),
     })),
   }));
   return JSON.stringify({ version: 1, groups }, null, 2);
+}
+export const exportJson = computed(() => {
+  const d = dlg.value;
+  return d?.kind === 'import' ? serversJson(servers.filter(s => d.data.exportGroups[s.group]), d.data.exportUsers) : '';
 });
+
+/** Copies a server, a group or the whole list as servers.json. */
+export async function copyJson(what: { id: ServerId } | { group: string } | null) {
+  const list = !what ? servers : 'id' in what ? servers.filter(s => s.id === what.id) : servers.filter(s => s.group === what.group);
+  if (!list.length) return;
+  await copyText(serversJson(list));
+  toast(tr('JSON скопирован: {n}', { n: trn(list.length, 'сервер|сервера|серверов') }), 'ok');
+}
+/** The clipboard text when it looks like servers.json (an object with groups), else ''. The core checks the rest. */
+export async function clipJson(): Promise<string> {
+  try {
+    const text = (await navigator.clipboard.readText()).trim();
+    if (!text.startsWith('{') || text.length > 2 * MB) return '';
+    const j = JSON.parse(text);
+    return Array.isArray(j?.groups) ? text : '';
+  } catch { return ''; }
+}
+/** Pastes servers.json from the clipboard: the import dialog shows what changes before anything is saved. */
+export async function pasteJson(group?: string) {
+  const text = await clipJson();
+  if (!text) { toast('В буфере нет JSON серверов', 'bad'); return; }
+  openImport('import', group);
+  void parseImport(text, tr('из буфера обмена'));
+}
 export const exportCount = computed(() => {
   const d = dlg.value;
   return d?.kind === 'import' ? servers.filter(s => d.data.exportGroups[s.group]).length : 0;
