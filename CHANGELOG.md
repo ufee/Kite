@@ -1,5 +1,14 @@
 # Changelog
 
+## v26.12.6
+
+New groups and pastes from the **+** button.
+
+- **+** in the sidebar opens a menu: **New server**, **New group**, **Paste from clipboard** and **Import from file**.
+- **New group** makes an empty group that waits for servers dragged, moved or imported into it. It is kept until it gets servers or is deleted from its menu.
+- The import picks the group: **As in the file**, any existing group, or **New group…** with its name.
+- A clearer server icon.
+
 ## v26.12.5
 
 Groups you arrange by hand, servers through the clipboard.
