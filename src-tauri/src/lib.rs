@@ -4,6 +4,8 @@
 //! host keys, keys and secrets, local and server files. The rest still runs in the UI's
 //! `MockBackend`; the core modules arrive stage by stage.
 
+#[cfg(windows)]
+mod autostart;
 mod edit;
 mod error;
 mod fs;
@@ -123,6 +125,7 @@ pub fn run() {
             ipc::servers_load,
             ipc::servers_save,
             ipc::tray_set,
+            ipc::autostarted,
             ipc::update_check,
             ipc::update_install,
             ipc::update_page,

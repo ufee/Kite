@@ -39,7 +39,7 @@ tauri-plugin-updater = { version = "=2.14.1", default-features = false, features
 [target.'cfg(windows)'.dependencies]
 # The tray icon is Windows-only for now: on Linux it needs libayatana-appindicator at run time.
 tauri = { version = "=2.12.5", features = ["tray-icon"] }
-windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32_System_Registry", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 # Must match the versions wry uses, so the COM interfaces are the same types.
 webview2-com = "0.39"
 windows-core = "0.62"
