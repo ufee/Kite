@@ -32,7 +32,7 @@
 - **From password to key in one step.** **Add my SSH key** takes the server password once: Kite appends your public key to `authorized_keys`, checks a key login and forgets the password.
 - **No telemetry.** No account, no analytics. Kite talks only to the servers you add and, to check for updates, to GitHub; the check sends nothing about you and can be turned off.
 - **A queue that survives failures.** Pause, resume, cancel, retry; a lost connection is retried after 1, 3, 10 and 30 s, and unfinished items come back after a restart.
-- **Made for many servers.** Groups, search by name, description and address, a **Ctrl K** palette, import from [servers.json](docs/servers-json.md).
+- **Made for many servers.** Groups you sort by drag and drop, search by name, description and address, a **Ctrl K** palette, import from [servers.json](docs/servers-json.md) or straight from the clipboard: copy a server or a group as JSON, paste it into another group or another Kite.
 - **Switch user in two clicks.** A server keeps several logins, each with its own key. The user chip in the pane header lists them: pick one and the pane reopens as that user. The same from the server's menu in the sidebar, or `user@code` in the palette.
 - **Works with your OpenSSH setup.** The same `~/.ssh/known_hosts`, the OpenSSH agent and the keys in `~/.ssh`.
 - **Careful with secrets.** Passwords live in the OS keychain, passphrases are never stored, neither reaches the log; the interface has no file system access.
