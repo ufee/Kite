@@ -1,15 +1,32 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { backend } from '../../backend';
 import { tr } from '../../i18n';
 import { closeDlg } from '../../state/overlay';
-import { sideGroups, srvBy } from '../../state/servers';
+import { groupNames, srvBy } from '../../state/servers';
 import { addUser, chooseKeyFile, deleteFromCard, passHint, removeUser, saveServer, testServer } from '../../state/serverCard';
 import Icon from '../Icon.vue';
 
 const props = defineProps<{ d: Record<string, any> }>();
 const keys = ref<string[]>([]);
-onMounted(async () => { keys.value = await backend.keysList(); });
+onMounted(async () => { keys.value = await backend.keysList().catch(() => []); });
+
+/* A user's key: "default" follows the card's default key below, or a key from ~/.ssh, or any file. */
+const PICK = '\u0000pick';
+const baseName = (p: string) => p.split(/[\\/]/).pop() || p;
+const defLabel = computed(() => tr('По умолчанию') + ' · ' + (props.d.keyMode === 'file' && props.d.keyFile ? baseName(props.d.keyFile) : tr('авто')));
+/** The keys to offer to a user: its own one stays in the list even when it is a file elsewhere. */
+const keysFor = (cur: string) => (cur && cur !== 'auto' && !keys.value.includes(cur) ? [...keys.value, cur] : keys.value);
+async function keyChange(u: { key: string }, ev: Event) {
+  const sel = ev.target as HTMLSelectElement;
+  if (sel.value !== PICK) { u.key = sel.value; return; }
+  sel.value = u.key; // keeps the old choice until a file is picked
+  const f = await backend.pickKeyFile();
+  if (!f) return;
+  // A key from ~/.ssh is kept by its name, as in servers.json; a file elsewhere by its path.
+  const inSsh = /^(~|%USERPROFILE%)[\\/]\.ssh[\\/][^\\/]+$/.test(f) && keys.value.includes(baseName(f));
+  u.key = inSsh ? baseName(f) : f;
+}
 const isDef = (name: string) => !!name && props.d.defUser === name;
 function nameInput(k: number, name: string) {
   if (k === 0 && props.d.users.length === 1) props.d.defUser = name;
@@ -23,7 +40,7 @@ const testColor = () => ({ bad: 'var(--bad)', ok: 'var(--ok)' } as Record<string
     <div class="dlg-b scroll">
       <div class="row2">
         <div><label class="lbl">{{ tr('Имя') }}</label><input v-model="d.code" class="fld mono" :class="{ err: d.errs.code }" placeholder="web1" spellcheck="false"><div v-if="d.errs.code" class="fld-err">{{ d.errs.code }}</div></div>
-        <div><label class="lbl">{{ tr('Группа') }}</label><input v-model="d.group" class="fld" list="grp-list"><datalist id="grp-list"><option v-for="g in sideGroups" :key="g.name" :value="g.name"></option></datalist></div>
+        <div><label class="lbl">{{ tr('Группа') }}</label><input v-model="d.group" class="fld" list="grp-list"><datalist id="grp-list"><option v-for="g in groupNames()" :key="g" :value="g"></option></datalist></div>
       </div>
       <div><label class="lbl">{{ tr('Описание') }}</label><input v-model="d.desc" class="fld" :placeholder="tr('Что на сервере')"></div>
       <div style="display:grid;grid-template-columns:minmax(0,1fr) 120px;gap:16px">
@@ -36,9 +53,10 @@ const testColor = () => ({ bad: 'var(--bad)', ok: 'var(--ok)' } as Record<string
           <div v-for="(u, k) in d.users" :key="k" class="urow">
             <button class="ibtn ustar" :style="{ color: isDef(u.name) ? 'var(--ac)' : '' }" :title="tr(d.defUser === u.name ? 'По умолчанию' : 'Сделать по умолчанию')" @click="d.defUser = u.name"><Icon n="star" :style="{ fill: isDef(u.name) ? 'currentColor' : 'none' }" /></button>
             <input v-model="u.name" class="fld mono" :placeholder="tr('имя')" spellcheck="false" @input="nameInput(Number(k), u.name)">
-            <select v-model="u.key" class="fld">
-              <option value="auto">{{ tr('Ключ: авто') }}</option>
-              <option v-for="key in keys" :key="key" :value="key">{{ key }}</option>
+            <select class="fld" :value="u.key" :title="u.key === 'auto' ? defLabel : u.key" @change="keyChange(u, $event)">
+              <option value="auto">{{ defLabel }}</option>
+              <option v-for="key in keysFor(u.key)" :key="key" :value="key">{{ baseName(key) }}</option>
+              <option :value="PICK">{{ tr('Файл…') }}</option>
             </select>
             <button class="ibtn uremove" :title="tr('Убрать')" @click="removeUser(d, Number(k))"><Icon n="x" s="s" /></button>
           </div>
@@ -58,7 +76,7 @@ const testColor = () => ({ bad: 'var(--bad)', ok: 'var(--ok)' } as Record<string
         <div v-else class="faint" style="font-size:12px;margin-top:6px">{{ passHint(d) }}</div>
       </div>
       <div>
-        <h3 class="h3">{{ tr('Ключ по умолчанию') }}</h3>
+        <h3 class="h3">{{ tr('Ключ по умолчанию') }}<span class="faint h3-note">{{ tr('для пользователей с ключом «По умолчанию»') }}</span></h3>
         <div style="display:flex;flex-direction:column;gap:8px">
           <button class="opt" :class="{ on: d.keyMode === 'auto' }" @click="d.keyMode = 'auto'"><span class="radio"></span><span><span style="font-weight:500">{{ tr('Авто') }}</span><br><span class="muted" style="font-size:12px">{{ tr('Агент OpenSSH, затем id_ed25519') }}</span></span></button>
           <div class="opt" :class="{ on: d.keyMode === 'file' }" style="cursor:pointer" @click="d.keyMode = 'file'"><span class="radio"></span>

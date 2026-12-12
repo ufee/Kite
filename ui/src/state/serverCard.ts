@@ -1,9 +1,9 @@
 /* Server card: add, edit, test and delete a server. The card edits a copy; saving writes the whole list. */
 import { nextTick } from 'vue';
 import { backend, isBackendError, type Server, type ServerDraft, type ServerId } from '../backend';
-import { tr } from '../i18n';
-import { ask, closeDlg, confirmBox, dlg, dlgOf, toast } from './overlay';
-import { groupOrder, newServerId, recent, saveServers, servers, sessions, srvBy } from './servers';
+import { tr, trn } from '../i18n';
+import { ask, choiceBox, closeDlg, confirmBox, dlg, dlgOf, nameBox, toast } from './overlay';
+import { groupOrder, moveServer, newServerId, recent, renameGroup, saveServers, servers, sessions, srvBy } from './servers';
 import { paneFor, panes, setSource } from './panes';
 import { terms } from './terms';
 import { transfersOn } from './queue';
@@ -182,6 +182,34 @@ export async function dropServer(id: ServerId) {
   const r = recent.indexOf(id);
   if (r >= 0) recent.splice(r, 1);
 }
+/* ---------- Groups ---------- */
+/** A group exists while it has servers, so a new one is born with the server moved into it. */
+export async function moveToNewGroup(id: ServerId) {
+  const name = await nameBox('Новая группа', '', 'Перенести');
+  if (name) moveServer(id, name);
+}
+export async function renameGroupAsk(name: string) {
+  const to = await nameBox('Переименовать группу', name, 'Переименовать', 'Если такая группа уже есть, они объединятся.');
+  if (to) renameGroup(name, to);
+}
+/** Asks what to do with the servers: the safe answer (Enter) moves them out, the other one deletes them too. */
+export async function deleteGroup(name: string) {
+  const list = servers.filter(s => s.group === name);
+  if (!list.length) return;
+  const into = tr('Без группы'), n = trn(list.length, 'сервер|сервера|серверов');
+  const busy = list.reduce((a, s) => a + transfersOn(s.id), 0);
+  const tail = ' ' + tr('На самих серверах ничего не изменится.') + (busy ? ' ' + tr('С удалением отменятся передачи: {n}.', { n: busy }) : '');
+  const r = name === into
+    ? ((await confirmBox(tr('Удалить «{g}» вместе с серверами?', { g: name }), tr('В ней {n}.', { n }) + tail, 'Удалить', true)) ? 'alt' : null)
+    : await choiceBox(tr('Удалить группу «{g}»?', { g: name }), tr('В ней {n}. Их можно перенести в «{g}» или удалить вместе с группой.', { n, g: into }) + tail, 'Перенести', tr('Удалить с серверами'), true);
+  if (!r) return;
+  if (r === 'ok') { for (const s of list) s.group = into; delete ui.closed[into]; } // the moved servers stay in sight
+  else for (const s of list) await dropServer(s.id);
+  delete ui.closed[name];
+  await saveServers();
+  toast(r === 'ok' ? tr('Группа «{g}» удалена, серверы перенесены в «{t}»', { g: name, t: into }) : tr('Группа «{g}» удалена вместе с серверами', { g: name }), 'ok');
+}
+
 export function deleteFromCard(d: Card) {
   closeDlg(null);
   if (d.id) deleteServer(d.id);

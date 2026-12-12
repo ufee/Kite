@@ -41,12 +41,35 @@ export function onKey(e: KeyboardEvent) {
     else if (e.altKey && e.code === 'KeyZ') { e.preventDefault(); ui.wrap = !ui.wrap; }
     return;
   }
-  if (top) { if (k === 'Escape') { e.preventDefault(); closeDlg(null); } return; }
+  if (top) {
+    if (k === 'Escape') { e.preventDefault(); closeDlg(null); }
+    else if (k === 'Enter') dlgEnter(e, target);
+    return;
+  }
   if (k === 'Escape' && menu.key) { closeMenu(); return; }
   if (k === 'F1') { e.preventDefault(); openKeys(); return; }
   if (inField || target?.closest?.('.tpanel') || ui.view === 'term') return;
   paneKey(e, ctrl);
 }
+
+/**
+ * Enter presses the dialog's main button: the highlighted one in its footer. A focused button, a text
+ * area, a list with suggestions or a field that handled Enter itself keep it.
+ */
+function dlgEnter(e: KeyboardEvent, target: Element | null) {
+  // keyCode 229: WebKit commits an IME composition with an Enter that has isComposing false.
+  if (e.defaultPrevented || e.repeat || e.isComposing || e.keyCode === 229 || e.shiftKey || e.altKey || modKey(e)) return;
+  // Dialogs that open by themselves (a host key, a file conflict) wait for a click: an Enter typed
+  // into the terminal a moment before must not trust a key or overwrite a file.
+  if (dlg.value && UNASKED.includes(dlg.value.kind)) return;
+  if (target?.closest?.('button, a, textarea, select, [contenteditable], input[list]')) return;
+  const btn = document.querySelector<HTMLButtonElement>('.scrim .dlg-f .btn:is(.pri, .danger):not(:disabled)');
+  if (!btn) return;
+  e.preventDefault();
+  (document.activeElement as HTMLElement | null)?.blur?.(); // a lazy field commits its value first
+  btn.click();
+}
+const UNASKED = ['hostkey', 'conflict'];
 
 function paneKey(e: KeyboardEvent, ctrl: boolean) {
   const i = ui.focus, p = panes[i];

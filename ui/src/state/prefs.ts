@@ -13,7 +13,7 @@ export const ui = reactive({
   collapsed: false,
   termH: 244,
   closed: {} as Record<string, boolean>,
-  sideSort: 'name' as 'name' | 'recent',
+  sideSort: 'name' as 'name' | 'recent' | 'manual',
   search: '',
   cols: { size: true, date: true, perm: true, owner: true, group: true } as Record<ColKey, boolean>,
   hidden: true,

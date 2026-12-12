@@ -11,7 +11,7 @@ import { childOf, isLocal, LOCAL_WIN, parentOf } from '../util/paths';
 import { modKey } from '../util/kbd';
 import { settings, theme, ui } from './prefs';
 import { toast } from './overlay';
-import { label, srvBy } from './servers';
+import { label, srvBy, touchRecent } from './servers';
 import { panes } from './panes';
 
 export interface Term {
@@ -321,6 +321,21 @@ export function prewarmLocal() {
   backend.ptyPrewarm(p && p.state === 'ok' ? p.path : '', settings.shell);
 }
 export function selectTerm(id: number) { ui.term = id; focusTerm(); }
+/**
+ * "Only the terminal" has no file pane to show a server in: a server picked there goes to its tab,
+ * the open one if there is one (the current one first), or a new one. A folder or `fresh` always opens a new tab.
+ */
+export function termFor(src: Src, user?: string, cwd?: string, fresh = false) {
+  if (!isLocal(src)) touchRecent(src); // terminal-only use counts for the "recent" sort too
+  const same = (t: Term) => t.src === src && (!user || t.user === user);
+  const live = (t: Term) => same(t) && !t.dead;
+  // A live tab first, the current one before others; a dropped one reconnects instead of a new tab.
+  const t = fresh || cwd ? null
+    : curTerm.value && live(curTerm.value) ? curTerm.value : terms.find(live) ?? terms.find(same);
+  if (!t) { openTerm(src, user, cwd); return; }
+  selectTerm(t.id);
+  if (t.dead && !t.busy) void connect(t);
+}
 export function focusTerm() { nextTick(() => setTimeout(() => { const t = curTerm.value; if (t) views.get(t.id)?.xt.focus(); }, 30)); }
 export function newTermHere() { const p = panes[ui.focus]; openTerm(p.src, p.user, p.state === 'ok' ? p.path : undefined); }
 export function termHere(i: number, name?: string) {

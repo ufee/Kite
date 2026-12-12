@@ -6,7 +6,7 @@ import { kbd } from '../util/kbd';
 import { ui } from '../state/prefs';
 import { label, srvState } from '../state/servers';
 import { panes } from '../state/panes';
-import { attach, closeTerm, curTerm, fitTerm, newTermHere, selectTerm, shellName, terms, termTitle } from '../state/terms';
+import { attach, closeTerm, curTerm, fitTerm, newTermHere, openTerm, selectTerm, shellName, terms, termTitle } from '../state/terms';
 import { setView, startTermDrag, termHeight } from '../state/layout';
 import Icon from './Icon.vue';
 
@@ -54,6 +54,7 @@ const tabTip = (t: (typeof terms)[number]) => (isLocal(t.src) ? `${termTitle(t)}
       </div>
       <button class="ibtn" :title="newTitle" @click="newTermHere"><Icon n="plus" /></button>
       <div class="grow"></div>
+      <button class="ibtn" :title="tr('Новый терминал') + ': ' + shellName()" @click="openTerm('local')"><Icon n="pc" /></button>
       <button class="ibtn" :title="ui.view === 'term' ? tr('Показать файлы') + ' · ' + kbd('Ctrl 2') : tr('Только терминал') + ' · ' + kbd('Ctrl 3')" @click="setView(ui.view === 'term' ? 'both' : 'term')"><Icon :n="ui.view === 'term' ? 'restore' : 'max'" /></button>
       <button class="ibtn" :title="tr('Скрыть терминал') + ' · ' + kbd('Ctrl `')" @click="setView('files')"><Icon n="chev" /></button>
     </div>

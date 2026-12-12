@@ -14,7 +14,7 @@ Kite is one window with three parts: the server list on the left, two file panes
 | Group | Group in the sidebar |
 | Description | What runs on the server, also searchable |
 | Address, Port | IP or domain, port 22 by default |
-| Users | One or more logins; one is the default. Each user can have its own key |
+| Users | One or more logins; one is the default. Each user can have its own key: one from `~/.ssh` or any file. **Default** takes the default key below |
 | Default key | **Auto**: the OpenSSH agent, then `~/.ssh/id_ed25519`. **Key file**: a chosen file |
 | Advanced | Start folder (home by default), keepalive interval |
 
@@ -36,7 +36,9 @@ On the first connection Kite shows the server fingerprint and the command to ver
 
 ### Groups and search
 
-Servers are sorted by name or by recent use, grouped, and filtered by the search field (code, description, address). Hover a group to get **+** on the right: the new server goes straight into it. Drag a group by its header to reorder it; the order is kept. Right-click a group to add a server or to collapse or expand it; right-click a server to connect as another user, edit, copy the address, disconnect or remove it from the list. Removing touches nothing on the server.
+Servers are sorted by name, by recent use or manually, grouped, and filtered by the search field (code, description, address). Hover a group to get **+** on the right: the new server goes straight into it. Drag a server onto another group to move it there, or between servers to set the order: the sort turns **Manual**. Drag a group by its header to reorder it; the order is kept.
+
+Right-click a group to add a server, collapse or expand it, rename it (an existing name merges the two), export it, import a file into it, or delete it: its servers move to **No group** or go with it. Right-click a server to connect as another user, edit, move it to a group (an existing or a new one), copy the address, disconnect or remove it from the list. Removing touches nothing on the server.
 
 Many servers at once? Import them from a file, see [servers.json](servers-json.md).
 
@@ -87,6 +89,8 @@ The forwarded agent only lists keys and signs, and only while the copy runs. Dur
 The terminal panel holds tabs: a local shell (on Windows PowerShell 7, Windows PowerShell or Command Prompt, on Linux and macOS `$SHELL` or the one set in the settings) or a server shell. **Ctrl `** shows or hides it.
 
 - **Terminal here** in a pane opens a tab in that folder.
+- The computer button next to **Terminal only** opens a local shell.
+- In terminal-only view a click on a server goes to its tab (a dropped one reconnects) or opens one; **Ctrl + click** always opens a new tab.
 - A closed connection shows the reason; **Enter** reconnects.
 - Selecting text copies it (setting **Copy on select**).
 - **Save terminal history** keeps the last 1000 lines of each tab on this PC.
