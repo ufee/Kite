@@ -1,5 +1,17 @@
 # Changelog
 
+## v26.12.5
+
+Groups you arrange by hand, servers through the clipboard.
+
+- Drag a server onto another group to move it there, or between servers to set the order: the sort turns **Manual**. The server menu has **Move to group** with the existing groups and a new one.
+- The group menu renames a group (an existing name merges the two), exports it, imports a file into it and deletes it: its servers move to **No group** or go with it.
+- **Copy JSON** on a server, a group and in the sort menu puts it on the clipboard in the `servers.json` format, without passwords. **Paste from clipboard…** on a group and in the sort menu opens the import with it and shows the changes first; it is live only while the clipboard holds a server list.
+- Enter confirms and Esc cancels in every dialog.
+- Each user in the server card picks a key from `~/.ssh`, or **Default** with the card's key named next to it. Keys without a `.pub` beside them are listed too.
+- In the terminal-only view a click on a server opens its tab (a disconnected one reconnects), Ctrl+click a new one. A PowerShell button sits next to full screen in the terminal.
+- Picking a server or its console clears the server search.
+
 ## v26.12.4
 
 Kite on macOS (Apple Silicon).
