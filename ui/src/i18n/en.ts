@@ -351,4 +351,8 @@ export const EN: Record<string, string> = {
   'Группа «{a}» объединена с «{b}»': 'Group “{a}” merged into “{b}”', 'Группа «{a}» переименована в «{b}»': 'Group “{a}” renamed to “{b}”',
   'Не удалось сохранить список серверов': 'Could not save the server list', 'Нужно название': 'Name required',
   'авто': 'auto', 'Файл…': 'File…', 'для пользователей с ключом «По умолчанию»': 'for users with the “Default” key',
+  // servers.json through the clipboard
+  'Копировать JSON': 'Copy JSON', 'Вставить из буфера…': 'Paste from clipboard…', 'JSON скопирован: {n}': 'JSON copied: {n}',
+  'Без паролей': 'No passwords', 'Все серверы, без паролей': 'All servers, no passwords',
+  'В буфере нет JSON серверов': 'No server JSON in the clipboard',
 };

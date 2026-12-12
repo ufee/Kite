@@ -38,7 +38,7 @@ On the first connection Kite shows the server fingerprint and the command to ver
 
 Servers are sorted by name, by recent use or manually, grouped, and filtered by the search field (code, description, address). Hover a group to get **+** on the right: the new server goes straight into it. Drag a server onto another group to move it there, or between servers to set the order: the sort turns **Manual**. Drag a group by its header to reorder it; the order is kept.
 
-Right-click a group to add a server, collapse or expand it, rename it (an existing name merges the two), export it, import a file into it, or delete it: its servers move to **No group** or go with it. Right-click a server to connect as another user, edit, move it to a group (an existing or a new one), copy the address, disconnect or remove it from the list. Removing touches nothing on the server.
+Right-click a group to add a server, collapse or expand it, rename it (an existing name merges the two), export it, import a file into it, copy it as JSON, paste servers into it from the clipboard, or delete it: its servers move to **No group** or go with it. **Paste from clipboard** is live only while the clipboard holds a server list, and it shows the changes before applying them; the sort menu has the same pair for the whole list. Right-click a server to connect as another user, edit, move it to a group (an existing or a new one), copy the address or JSON, disconnect or remove it from the list. Removing touches nothing on the server.
 
 Many servers at once? Import them from a file, see [servers.json](servers-json.md).
 

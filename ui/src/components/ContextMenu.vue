@@ -14,13 +14,21 @@ import {
 import { openTerm, termHere } from '../state/terms';
 import { openPalette } from '../state/palette';
 import { deleteGroup, deleteServer, moveToNewGroup, openServer, renameGroupAsk } from '../state/serverCard';
-import { openImport } from '../state/importExport';
+import { clipJson, copyJson, openImport, pasteJson } from '../state/importExport';
 import Icon from './Icon.vue';
 
 /* A submenu flies out beside its item: on the right, or on the left when the screen ends. */
 const sub = ref<{ top: number; side: 'left' | 'right' } | null>(null);
 const subEl = ref<HTMLElement | null>(null);
-watch(() => menu.id, () => { sub.value = null; });
+/* "Paste from clipboard" is live only while the clipboard holds servers.json. */
+const clip = ref(false);
+// Keyed on open + id: reopening the same menu keeps its id, and the clipboard may have changed meanwhile.
+const opened = () => (menu.key ? menu.id : '');
+watch(opened, id => {
+  sub.value = null;
+  clip.value = false;
+  if (menu.key === 'grp' || menu.key === 'sort') void clipJson().then(t => { if (opened() === id) clip.value = !!t; });
+});
 function openSub(ev: MouseEvent) {
   const item = ev.currentTarget as HTMLElement, box = item.closest('.menu')!.getBoundingClientRect();
   sub.value = { top: item.offsetTop - 6, side: box.right + 240 > innerWidth ? 'left' : 'right' };
@@ -133,6 +141,7 @@ function copyHost() {
         <button class="mi" @click="act(() => moveToNewGroup(menuSrv!.id))"><span class="mi-check"><Icon n="plus" s="s" class="faint" /></span>{{ tr('Новая группа…') }}</button>
       </div>
       <button class="mi" @click="act(copyHost)"><span class="mi-check"></span>{{ tr('Копировать адрес') }}<span class="mi-note">{{ menuSrv.host }}</span></button>
+      <button class="mi" :title="tr('Без паролей')" @click="act(() => copyJson({ id: menuSrv!.id }))"><span class="mi-check"></span>{{ tr('Копировать JSON') }}</button>
       <button v-if="srvState(menuSrv.id) === 'live'" class="mi" @click="act(() => disconnect(menuSrv!.id))"><span class="mi-check"></span>{{ tr('Отключиться') }}</button>
       <div class="sep"></div>
       <button class="mi danger" @click="act(() => deleteServer(menuSrv!.id))"><span class="mi-check"></span>{{ tr('Удалить из списка') }}</button>
@@ -148,6 +157,8 @@ function copyHost() {
       <div class="sep"></div>
       <button class="mi" @click="act(() => openImport('export', d.name))"><span class="mi-check"></span>{{ tr('Экспорт группы…') }}</button>
       <button class="mi" @click="act(() => openImport('import', d.name))"><span class="mi-check"></span>{{ tr('Импорт в группу…') }}</button>
+      <button class="mi" :title="tr('Без паролей')" @click="act(() => copyJson({ group: d.name }))"><span class="mi-check"></span>{{ tr('Копировать JSON') }}</button>
+      <button class="mi" :disabled="!clip" :title="clip ? '' : tr('В буфере нет JSON серверов')" @click="act(() => pasteJson(d.name))"><span class="mi-check"></span>{{ tr('Вставить из буфера…') }}</button>
       <div class="sep"></div>
       <button class="mi danger" @click="act(() => deleteGroup(d.name))"><span class="mi-check"></span>{{ tr('Удалить группу…') }}</button>
     </template>
@@ -162,6 +173,9 @@ function copyHost() {
         <button class="mi" @click="act(() => collapseAllGroups(true))"><span class="mi-check"></span>{{ tr('Свернуть группы') }}</button>
         <button class="mi" @click="act(() => collapseAllGroups(false))"><span class="mi-check"></span>{{ tr('Развернуть группы') }}</button>
       </template>
+      <div class="sep"></div>
+      <button class="mi" :title="tr('Все серверы, без паролей')" @click="act(() => copyJson(null))"><span class="mi-check"></span>{{ tr('Копировать JSON') }}</button>
+      <button class="mi" :disabled="!clip" :title="clip ? '' : tr('В буфере нет JSON серверов')" @click="act(() => pasteJson())"><span class="mi-check"></span>{{ tr('Вставить из буфера…') }}</button>
     </template>
   </div>
 </template>
