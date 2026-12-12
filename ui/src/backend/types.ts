@@ -278,7 +278,9 @@ export interface Backend {
   /** Saves made in the editor that are neither on the server nor in the queue: closing loses them. */
   editUnsent(): Promise<{ server: string; name: string }[]>;
   /** The tray icon on or off, its menu in the UI language (Windows). */
-  traySet(on: boolean, open: string, quit: string): Promise<void>;
+  traySet(on: boolean, open: string, autostart: string, quit: string): Promise<void>;
+  /** Kite was started at sign-in from the tray's "launch at startup" (Windows). */
+  autostarted(): Promise<boolean>;
   /** A newer version on GitHub Releases, or null. Rejects when the check fails (offline, GitHub down). */
   updateCheck(): Promise<UpdateInfo | null>;
   /** Downloads and installs the found version; Kite then restarts as it. Only when `install` was true. */

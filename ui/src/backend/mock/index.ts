@@ -705,7 +705,8 @@ export class MockBackend implements Backend {
   async editEditors() { return ['system', 'npp', 'code']; }
   // The mock uploads within editUpload: nothing is ever left unsent.
   async editUnsent(): Promise<{ server: string; name: string }[]> { return []; }
-  async traySet(_on: boolean, _open: string, _quit: string): Promise<void> {}
+  async traySet(_on: boolean, _open: string, _autostart: string, _quit: string): Promise<void> {}
+  async autostarted(): Promise<boolean> { return false; }
   // `?update` (or `?update=portable`) in the address plays a found update, for working on the UI.
   async updateCheck(): Promise<UpdateInfo | null> {
     const q = new URLSearchParams(location.search).get('update');

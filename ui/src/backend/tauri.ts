@@ -251,7 +251,8 @@ export class TauriBackend extends MockBackend {
   override editEditors() { return call<string[]>('edit_editors'); }
   override editAutosave(on: boolean) { void invoke('edit_autosave', { on }); }
   override editUnsent() { return call<{ server: string; name: string }[]>('edit_unsent'); }
-  override traySet(on: boolean, open: string, quit: string) { return call<void>('tray_set', { on, open, quit }); }
+  override traySet(on: boolean, open: string, autostart: string, quit: string) { return call<void>('tray_set', { on, open, autostart, quit }); }
+  override autostarted() { return call<boolean>('autostarted'); }
   override updateCheck() { return call<UpdateInfo | null>('update_check'); }
   override updateInstall(onProgress: (done: number, total: number | null) => void) {
     const progress = new Channel<{ done: number; total: number | null }>(p => onProgress(p.done, p.total));

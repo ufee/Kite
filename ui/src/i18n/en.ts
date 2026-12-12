@@ -143,7 +143,7 @@ export const EN: Record<string, string> = {
   'Последние 1000 строк каждой вкладки, только на этом ПК': 'The last 1000 lines of each tab, on this PC only',
   'Сворачивать в трей при закрытии': 'Minimize to the tray on close',
   'Сессии и передачи продолжатся; выход — из меню значка в трее': 'Sessions and transfers keep running; quit from the tray icon menu',
-  'Открыть Kite': 'Open Kite', 'Выход': 'Quit',
+  'Открыть Kite': 'Open Kite', 'Запускать при старте': 'Launch at startup', 'Выход': 'Quit',
   'Обновления': 'Updates', 'Проверять обновления при запуске': 'Check for updates on start',
   'Только запрос к GitHub, без ваших данных': 'Only a request to GitHub, none of your data',
   'Обновить до {v}': 'Update to {v}', 'Скачать {v}': 'Download {v}', 'Проверить сейчас': 'Check now',

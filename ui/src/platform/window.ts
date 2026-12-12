@@ -81,8 +81,10 @@ export async function initWindow() {
   // Quit from the tray menu: the same question as a close without the tray.
   await listen('tray-quit', async () => { if (await confirmClose()) await closeNow(); });
   watch(() => [settings.tray, settings.lang], () => {
-    backend.traySet(toTray(), tr('Открыть Kite'), tr('Выход')).catch(() => undefined);
+    backend.traySet(toTray(), tr('Открыть Kite'), tr('Запускать при старте'), tr('Выход')).catch(() => undefined);
   }, { immediate: true });
+  // Started at sign-in: Kite waits in the tray. Without the tray there would be no way back, so the window shows.
+  if (toTray() && (await backend.autostarted().catch(() => false))) return;
   // The window starts hidden: it appears after the first paint, without a white flash.
   // WebKitGTK does not paint a hidden window, so animation frames never come there.
   const show = () => { win().show(); win().setFocus(); };
