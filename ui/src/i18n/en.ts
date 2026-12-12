@@ -343,7 +343,7 @@ export const EN: Record<string, string> = {
   'Если такая группа уже есть, они объединятся.': 'If such a group exists, they will be merged.',
   'В ней {n}.': 'It has {n}.', 'На самих серверах ничего не изменится.': 'Nothing changes on the servers themselves.',
   'В ней {n}. Их можно перенести в «{g}» или удалить вместе с группой.': 'It has {n}. Move them to “{g}” or delete them with the group.',
-  'Передачи отменятся: {n}.': 'Transfers to be cancelled: {n}.',
+  'С удалением отменятся передачи: {n}.': 'Deleting cancels transfers: {n}.',
   'Удалить «{g}» вместе с серверами?': 'Delete “{g}” with its servers?', 'Удалить группу «{g}»?': 'Delete group “{g}”?',
   'Удалить с серверами': 'Delete with servers',
   'Группа «{g}» удалена, серверы перенесены в «{t}»': 'Group “{g}” deleted, servers moved to “{t}”',

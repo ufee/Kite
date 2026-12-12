@@ -22,7 +22,10 @@ async function keyChange(u: { key: string }, ev: Event) {
   if (sel.value !== PICK) { u.key = sel.value; return; }
   sel.value = u.key; // keeps the old choice until a file is picked
   const f = await backend.pickKeyFile();
-  if (f) u.key = f;
+  if (!f) return;
+  // A key from ~/.ssh is kept by its name, as in servers.json; a file elsewhere by its path.
+  const inSsh = /^(~|%USERPROFILE%)[\\/]\.ssh[\\/][^\\/]+$/.test(f) && keys.value.includes(baseName(f));
+  u.key = inSsh ? baseName(f) : f;
 }
 const isDef = (name: string) => !!name && props.d.defUser === name;
 function nameInput(k: number, name: string) {

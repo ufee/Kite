@@ -21,10 +21,18 @@ const VIEWS = {
   settings: SettingsDlg, dest: DestDlg, file: FileDlg, keys: KeysDlg, passphrase: PassphraseDlg, name: NameDlg,
 };
 
-// The focus moves into a new dialog, so Enter answers it instead of reaching the terminal or the list behind.
+// The focus moves into a new dialog, so Enter answers it instead of reaching the terminal or the list behind,
+// and goes back where it was (the terminal, a field) once the last dialog closes.
 const scrim = ref<HTMLElement | null>(null);
-watch(() => dlg.value?.id, id => {
+let before: HTMLElement | null = null;
+watch(() => dlg.value?.id, (id, was) => {
+  if (id && !was) before = document.activeElement as HTMLElement | null;
   if (id) nextTick(() => { if (scrim.value && !scrim.value.contains(document.activeElement)) scrim.value.focus({ preventScroll: true }); });
+  else {
+    const el = before;
+    before = null;
+    nextTick(() => { if (el?.isConnected && (!document.activeElement || document.activeElement === document.body)) el.focus({ preventScroll: true }); });
+  }
 });
 </script>
 

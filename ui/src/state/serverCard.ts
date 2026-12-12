@@ -198,12 +198,12 @@ export async function deleteGroup(name: string) {
   if (!list.length) return;
   const into = tr('Без группы'), n = trn(list.length, 'сервер|сервера|серверов');
   const busy = list.reduce((a, s) => a + transfersOn(s.id), 0);
-  const tail = ' ' + tr('На самих серверах ничего не изменится.') + (busy ? ' ' + tr('Передачи отменятся: {n}.', { n: busy }) : '');
+  const tail = ' ' + tr('На самих серверах ничего не изменится.') + (busy ? ' ' + tr('С удалением отменятся передачи: {n}.', { n: busy }) : '');
   const r = name === into
     ? ((await confirmBox(tr('Удалить «{g}» вместе с серверами?', { g: name }), tr('В ней {n}.', { n }) + tail, 'Удалить', true)) ? 'alt' : null)
     : await choiceBox(tr('Удалить группу «{g}»?', { g: name }), tr('В ней {n}. Их можно перенести в «{g}» или удалить вместе с группой.', { n, g: into }) + tail, 'Перенести', tr('Удалить с серверами'), true);
   if (!r) return;
-  if (r === 'ok') for (const s of list) s.group = into;
+  if (r === 'ok') { for (const s of list) s.group = into; delete ui.closed[into]; } // the moved servers stay in sight
   else for (const s of list) await dropServer(s.id);
   delete ui.closed[name];
   await saveServers();

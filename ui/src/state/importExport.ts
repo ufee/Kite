@@ -63,7 +63,7 @@ export const allGroups = computed(() => {
 export function openImport(tab: 'import' | 'export' = 'import', group?: string) {
   const sel: Record<string, boolean> = {};
   for (const g of allGroups.value) sel[g.name] = !group || g.name === group;
-  ask('import', { tab, fileName: '', text: '', parsed: null, err: '', removeMissing: false, over: false, exportGroups: sel, exportUsers: true, into: tab === 'import' ? group ?? '' : '' });
+  ask('import', { tab, fileName: '', text: '', parsed: null, err: '', removeMissing: false, over: false, exportGroups: sel, exportUsers: true, into: group ?? '' });
 }
 
 /** The core checks the file (version, code, duplicates); the diff with the list is made here. */
@@ -156,7 +156,7 @@ export const exportJson = computed(() => {
     name,
     servers: order(servers.filter(s => s.group === name)).map(s => ({
       code: s.code, description: s.description, host: s.host, port: s.port,
-      ...(d.data.exportUsers ? { users: s.users.map(u => ({ name: u.name, ...(u.name === s.defaultUser ? { default: true } : {}), ...(u.key !== 'auto' ? { key: u.key } : {}) })) } : {}),
+      ...(d.data.exportUsers ? { users: s.users.map(u => ({ name: u.name, ...(u.name === s.defaultUser ? { default: true } : {}), ...(u.key !== 'auto' && !/[\\/:]/.test(u.key) ? { key: u.key } : {}) })) } : {}),
     })),
   }));
   return JSON.stringify({ version: 1, groups }, null, 2);

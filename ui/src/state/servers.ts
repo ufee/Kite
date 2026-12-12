@@ -41,6 +41,8 @@ export function saveServers() {
   const used = new Set(servers.map(s => s.group));
   groupOrder.splice(0, groupOrder.length, ...groupOrder.filter(g => used.has(g)));
   for (const g of used) if (!groupOrder.includes(g)) groupOrder.push(g);
+  // A new group under an old name starts expanded.
+  for (const g of Object.keys(ui.closed)) if (!used.has(g)) delete ui.closed[g];
   return backend.serversSave({ servers: servers.map(s => ({ ...s, users: s.users.map(u => ({ ...u })) })), groups: [...groupOrder] });
 }
 
