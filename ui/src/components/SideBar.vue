@@ -20,16 +20,21 @@ const isOn = (id: ServerId) => (ui.view === 'term' ? curTerm.value?.src === id :
 /** Ctrl+click opens the server in the other pane, or in a new tab when only the terminal is shown. */
 function pickServer(id: ServerId, ev?: MouseEvent) {
   const ctrl = !!ev && (ev.ctrlKey || ev.metaKey);
+  ui.search = ''; // the server is found: the full list comes back
   if (ui.view === 'term') { termFor(id, undefined, undefined, ctrl); return; }
   const base = paneFor(id), i = ctrl ? other(base) : base;
   ui.focus = i;
   setSource(i, id);
 }
+function termOf(id: ServerId) {
+  ui.search = '';
+  openTerm(id);
+}
 function sideKey(ev: KeyboardEvent) {
   const el = ev.target as HTMLInputElement;
   if (ev.key === 'Enter') {
     const s = sideGroups.value.flatMap(g => g.items)[0];
-    if (s) { pickServer(s.id); ui.search = ''; el.blur(); }
+    if (s) { pickServer(s.id); el.blur(); }
   } else if (ev.key === 'Escape') { ui.search = ''; el.blur(); }
 }
 
@@ -250,7 +255,7 @@ function startThumbDrag(e: MouseEvent) {
                   <span class="srv-name">{{ s.code }}</span>
                   <span class="srv-marks"><Icon v-for="k in paneMarks(s.id)" :key="k" :n="k === 0 ? 'pl' : 'pr'" s="s" :class="{ on: k === ui.focus }" /></span>
                 </button>
-                <button class="ibtn srv-term" :title="tr('Терминал') + ' ' + s.defaultUser + '@' + s.code" :tabindex="g.closed ? -1 : 0" @click="openTerm(s.id)"><Icon n="term" s="s" /></button>
+                <button class="ibtn srv-term" :title="tr('Терминал') + ' ' + s.defaultUser + '@' + s.code" :tabindex="g.closed ? -1 : 0" @click="termOf(s.id)"><Icon n="term" s="s" /></button>
               </div>
             </div></div>
           </div>
