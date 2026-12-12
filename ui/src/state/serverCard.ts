@@ -3,7 +3,7 @@ import { nextTick } from 'vue';
 import { backend, isBackendError, type Server, type ServerDraft, type ServerId } from '../backend';
 import { tr, trn } from '../i18n';
 import { ask, choiceBox, closeDlg, confirmBox, dlg, dlgOf, nameBox, toast } from './overlay';
-import { groupOrder, moveServer, newServerId, recent, renameGroup, saveServers, servers, sessions, srvBy } from './servers';
+import { addGroup, emptyGroups, groupOrder, moveServer, newServerId, recent, renameGroup, saveServers, servers, sessions, srvBy } from './servers';
 import { paneFor, panes, setSource } from './panes';
 import { terms } from './terms';
 import { transfersOn } from './queue';
@@ -183,10 +183,14 @@ export async function dropServer(id: ServerId) {
   if (r >= 0) recent.splice(r, 1);
 }
 /* ---------- Groups ---------- */
-/** A group exists while it has servers, so a new one is born with the server moved into it. */
 export async function moveToNewGroup(id: ServerId) {
   const name = await nameBox('Новая группа', '', 'Перенести');
   if (name) moveServer(id, name);
+}
+/** An empty group: it waits for servers dragged, moved or imported into it. */
+export async function newGroup() {
+  const name = await nameBox('Новая группа', '', 'Создать');
+  if (name) addGroup(name);
 }
 export async function renameGroupAsk(name: string) {
   const to = await nameBox('Переименовать группу', name, 'Переименовать', 'Если такая группа уже есть, они объединятся.');
@@ -195,7 +199,14 @@ export async function renameGroupAsk(name: string) {
 /** Asks what to do with the servers: the safe answer (Enter) moves them out, the other one deletes them too. */
 export async function deleteGroup(name: string) {
   const list = servers.filter(s => s.group === name);
-  if (!list.length) return;
+  if (!list.length) {
+    // An empty group has nothing to lose: it goes at once.
+    if (!emptyGroups.delete(name)) return;
+    delete ui.closed[name];
+    await saveServers();
+    toast(tr('Группа «{g}» удалена', { g: name }), 'ok');
+    return;
+  }
   const into = tr('Без группы'), n = trn(list.length, 'сервер|сервера|серверов');
   const busy = list.reduce((a, s) => a + transfersOn(s.id), 0);
   const tail = ' ' + tr('На самих серверах ничего не изменится.') + (busy ? ' ' + tr('С удалением отменятся передачи: {n}.', { n: busy }) : '');

@@ -75,7 +75,7 @@ export const nameBox = (title: string, value: string, ok: string, text = '') =>
   ask<string>('name', { title: tr(title), text: tr(text), value, ok: tr(ok), err: '' });
 
 /* ---------- Menus ---------- */
-export type MenuKey = 'src' | 'user' | 'cols' | 'row' | 'blank' | 'srv' | 'grp' | 'sort';
+export type MenuKey = 'src' | 'user' | 'cols' | 'row' | 'blank' | 'srv' | 'grp' | 'sort' | 'add';
 export const menu = reactive({ key: null as MenuKey | null, x: 0, y: 0, data: {} as Record<string, any>, id: '', ready: false });
 let lastClosed = { key: '', t: 0 };
 

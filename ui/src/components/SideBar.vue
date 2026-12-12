@@ -5,7 +5,7 @@ import { lang, tr } from '../i18n';
 import { kbd } from '../util/kbd';
 import { ui } from '../state/prefs';
 import { openMenu } from '../state/overlay';
-import { groupNames, moveGroup, moveServer, servers, sideGroups, srvBy, srvState, srvTitle, toggleGroup } from '../state/servers';
+import { emptyGroups, groupNames, moveGroup, moveServer, servers, sideGroups, srvBy, srvState, srvTitle, toggleGroup } from '../state/servers';
 import { other, paneFor, panes, setSource } from '../state/panes';
 import { curTerm, openTerm, termFor } from '../state/terms';
 import { sideWidth, startSideDrag, toggleSide } from '../state/layout';
@@ -223,11 +223,11 @@ function startThumbDrag(e: MouseEvent) {
     <template v-if="!ui.collapsed">
       <div class="side-top">
         <label class="search" :title="tr('Поиск серверов') + ' · ' + kbd('Ctrl P')"><Icon n="search" s="s" /><input :ref="searchRef" v-model="ui.search" :placeholder="phFits ? tr('Сервер') : ''" spellcheck="false" @keydown="sideKey"></label>
-        <button class="ibtn" :title="tr('Добавить сервер')" @click="openServer(null)"><Icon n="plus" /></button>
+        <button class="ibtn" :title="tr('Добавить')" @click="openMenu('add', $event)"><Icon n="plus" /></button>
         <button class="ibtn" :title="tr('Сортировка и группы')" @click="openMenu('sort', $event, {}, 'right')"><Icon n="sort" /></button>
         <button class="ibtn" :title="tr('Скрыть серверы') + ' · ' + kbd('Ctrl B')" @click="toggleSide"><Icon n="panel" /></button>
       </div>
-      <div v-if="!servers.length && !ui.search" class="side-empty">
+      <div v-if="!servers.length && !emptyGroups.size && !ui.search" class="side-empty">
         <Icon n="server" class="side-empty-ico" />
         <div class="side-empty-t">{{ tr('Серверов пока нет') }}</div>
         <div class="faint">{{ tr('Добавь первый, чтобы подключиться') }}</div>
@@ -247,6 +247,7 @@ function startThumbDrag(e: MouseEvent) {
               <button class="ibtn grp-add" :title="tr('Добавить сервер в «{g}»', { g: g.name })" @click="openServer(null, false, g.name)"><Icon n="plus" s="s" /></button>
             </div>
             <div class="grp-body" :class="{ closed: g.closed }"><div>
+              <div v-if="!g.total" class="grp-empty">{{ tr('Перетащите сюда серверы') }}</div>
               <div v-for="s in g.items" :key="s.id" class="srv-wrap" :class="srvClass(s.id)" :data-id="s.id">
                 <button class="srv" :class="{ on: isOn(s.id), open: paneMarks(s.id).length }" :title="srvTitle(s) + '\n' + kbd(tr(ui.view === 'term' ? 'Ctrl+щелчок: в новой вкладке' : 'Ctrl+щелчок: в другой панели'))"
                         :tabindex="g.closed ? -1 : 0" :draggable="!ui.search" @click="pickServer(s.id, $event)" @contextmenu.prevent="openMenu('srv', $event, { id: s.id })"

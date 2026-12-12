@@ -56,25 +56,38 @@ export const allGroups = computed(() => {
   return names.map(name => ({ name, total: servers.filter(s => s.group === name).length })).filter(g => g.total);
 });
 
+/** The value of "New group…" in the import's group picker: no real group name holds a NUL. */
+export const NEW_GROUP = '\0new';
+type ImportData = Record<string, any>;
+/** Where the import puts the servers: '' keeps the groups of the file. */
+export const intoOf = (d: ImportData): string => (d.target === NEW_GROUP ? d.newName.trim() : d.target);
+/** The file's servers with the group they will land in. */
+export const parsedOf = (d: ImportData): Parsed[] | null => {
+  const into = intoOf(d);
+  return d.raw && (d.raw as Parsed[]).map(s => ({ ...s, group: into || s.group || tr('Без группы') }));
+};
+
 /**
  * With a group the dialog works on it alone: the export ticks only that group, the import puts every
- * server of the file into it, and "delete the missing ones" looks only inside it.
+ * server of the file into it, and "delete the missing ones" looks only inside it. The import's group
+ * can be changed in the dialog, a new one included.
  */
 export function openImport(tab: 'import' | 'export' = 'import', group?: string) {
   const sel: Record<string, boolean> = {};
   for (const g of allGroups.value) sel[g.name] = !group || g.name === group;
-  ask('import', { tab, fileName: '', text: '', parsed: null, err: '', removeMissing: false, over: false, exportGroups: sel, exportUsers: true, into: group ?? '' });
+  ask('import', {
+    tab, fileName: '', text: '', raw: null, err: '', removeMissing: false, over: false, exportGroups: sel, exportUsers: true, target: group ?? '', newName: '',
+  });
 }
 
 /** The core checks the file (version, code, duplicates); the diff with the list is made here. */
 export async function parseImport(text: string, fileName: string) {
   const d = dlg.value!.data;
-  d.text = text; d.fileName = fileName; d.parsed = null; d.err = '';
+  d.text = text; d.fileName = fileName; d.raw = null; d.err = '';
   const read = ++reads;
   try {
     const list = await backend.importRead(text);
-    if (read !== reads) return;
-    d.parsed = list.map(s => ({ ...s, group: d.into || s.group || tr('Без группы') }));
+    if (read === reads) d.raw = list;
   } catch (e) {
     if (read === reads) d.err = isBackendError(e) ? e.title : String(e);
   }
@@ -84,9 +97,11 @@ let reads = 0;
 
 export const impDiff = computed(() => {
   const d = dlg.value;
-  if (d?.kind !== 'import' || !d.data.parsed) return null;
+  const parsed = d?.kind === 'import' ? parsedOf(d.data) : null;
+  if (!d || !parsed) return null;
+  const into = intoOf(d.data);
   const rows: { s: Parsed | Server; status: Status; text: string }[] = [], codes = new Set<string>();
-  for (const s of d.data.parsed as Parsed[]) {
+  for (const s of parsed) {
     codes.add(s.code);
     const cur = srvByCode(s.code);
     if (!cur) { rows.push({ s, status: 'new', text: tr('новый') }); continue; }
@@ -99,7 +114,7 @@ export const impDiff = computed(() => {
     if (sig(cur.users, cur.defaultUser) !== sig(s.users, s.defUser)) ch.push(tr('пользователи'));
     rows.push({ s, status: ch.length ? 'changed' : 'same', text: ch.length ? ch.join(', ') : tr('без изменений') });
   }
-  const missing = servers.filter(s => !codes.has(s.code) && (!d.data.into || s.group === d.data.into));
+  const missing = servers.filter(s => !codes.has(s.code) && (!into || s.group === into));
   if (d.data.removeMissing) for (const s of missing) rows.push({ s, status: 'removed', text: tr('будет удалён') });
   const order: Record<Status, number> = { new: 0, changed: 1, removed: 2, same: 3 };
   rows.sort((a, b) => order[a.status] - order[b.status] || collator.compare(a.s.code, b.s.code));
@@ -121,8 +136,8 @@ export async function impPaste() {
 }
 
 export async function applyImport() {
-  const diff = impDiff.value;
-  if (!diff) return;
+  const diff = impDiff.value, d = dlg.value?.data;
+  if (!diff || !d || (d.target === NEW_GROUP && !intoOf(d))) return;
   for (const r of diff.rows) {
     if (r.status === 'removed') { await dropServer((r.s as Server).id); continue; }
     if (r.status === 'same') continue;

@@ -6,7 +6,7 @@ Kite is one window with three parts: the server list on the left, two file panes
 
 ## Servers
 
-**Add server** in the sidebar opens the server card:
+**+** in the sidebar opens a menu: **New server**, **New group** (an empty one that waits for servers dragged, moved or imported into it), **Paste from clipboard** and **Import from file**. **New server** opens the server card:
 
 | Field | Meaning |
 |---|---|

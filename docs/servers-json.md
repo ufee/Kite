@@ -41,7 +41,9 @@ Passwords, passphrases and private keys never go into this file. Maximum size 2 
 
 Drop the file, choose it, or paste with **From clipboard**; **Example** loads a sample. Kite matches servers by `code` and shows the changes before applying them: new, changed (address, port, description, group, users), unchanged. **Delete servers missing from the file** also removes the servers the file does not have; it is off by default.
 
-Without the dialog: **Copy JSON** on a server, a group or in the sort menu puts this format on the clipboard (no passwords), and **Paste from clipboard** on a group or in the sort menu opens the import with it.
+**into group** at the top keeps the groups of the file (**As in the file**) or puts every server into one group: an existing one or **New group…** with a name typed next to it.
+
+Without the dialog: **Copy JSON** on a server, a group or in the sort menu puts this format on the clipboard (no passwords), and **Paste from clipboard** under **+**, on a group or in the sort menu opens the import with it.
 
 ## Export
 
