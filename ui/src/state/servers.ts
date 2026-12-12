@@ -10,6 +10,8 @@ import { transfersOn } from './queue';
 
 export const servers = reactive<Server[]>([]);
 export const groupOrder = reactive<string[]>([]);
+/** Groups made by hand that have no servers yet: they stay until they get one or are deleted. */
+export const emptyGroups = reactive(new Set<string>());
 /** Session state per server and user: `id|user`. */
 export const sessions = reactive<Record<string, SessionState>>({});
 export const recent = reactive<ServerId[]>([]);
@@ -34,11 +36,19 @@ export const newServerId = () => 's-' + crypto.randomUUID().slice(0, 8);
 export async function loadServers() {
   const cfg = await backend.serversLoad();
   servers.splice(0, servers.length, ...cfg.servers);
-  groupOrder.splice(0, groupOrder.length, ...cfg.groups);
+  // A blank name (a hand-edited file) would be a group nobody can see the name of.
+  groupOrder.splice(0, groupOrder.length, ...cfg.groups.filter(g => g.trim()));
+  // A saved group without servers can only be one made by hand.
+  const used = new Set(servers.map(s => s.group));
+  emptyGroups.clear();
+  for (const g of groupOrder) if (!used.has(g)) emptyGroups.add(g);
 }
 export function saveServers() {
   // A group lives as long as it has servers: an emptied or renamed one leaves the order too.
+  // One made by hand stays empty until its first server; after that it follows the same rule.
   const used = new Set(servers.map(s => s.group));
+  for (const g of used) emptyGroups.delete(g);
+  for (const g of emptyGroups) used.add(g);
   groupOrder.splice(0, groupOrder.length, ...groupOrder.filter(g => used.has(g)));
   for (const g of used) if (!groupOrder.includes(g)) groupOrder.push(g);
   // A new group under an old name starts expanded.
@@ -131,6 +141,7 @@ export function renameGroup(from: string, to: string) {
   if (!to || to === from) return;
   const merge = groupNames().includes(to);
   if (!merge) { const k = groupOrder.indexOf(from); if (k >= 0) groupOrder[k] = to; }
+  if (emptyGroups.delete(from) && !merge) emptyGroups.add(to);
   for (const s of servers) if (s.group === from) s.group = to;
   if (ui.closed[from] !== undefined) { if (!merge) ui.closed[to] = ui.closed[from]; delete ui.closed[from]; }
   saveServers().catch(() => toast('Не удалось сохранить список серверов', 'bad'));
@@ -144,8 +155,18 @@ export const sideGroups = computed(() => {
     const items = sortedServers(all.filter(s => !q || `${s.code} ${s.description} ${s.host}`.toLowerCase().includes(q)));
     const live = all.filter(s => srvState(s.id) === 'live').length;
     return { name, items, total: all.length, live, closed: !q && !!ui.closed[name] };
-  }).filter(g => g.items.length || (!q && g.total));
+  }).filter(g => g.items.length || (!q && (g.total || emptyGroups.has(g.name))));
 });
+
+/** Makes an empty group at the end of the list; an existing name is only shown, not doubled. */
+export function addGroup(name: string) {
+  name = name.trim();
+  if (!name) return;
+  if (groupNames().includes(name)) { ui.closed[name] = false; toast(tr('Группа «{g}» уже есть', { g: name }), 'info'); return; }
+  emptyGroups.add(name);
+  groupOrder.push(name);
+  saveServers().catch(() => toast('Не удалось сохранить список серверов', 'bad'));
+}
 export const toggleGroup = (name: string) => { ui.closed[name] = !ui.closed[name]; };
 export function collapseAllGroups(v: boolean) { for (const g of sideGroups.value) ui.closed[g.name] = v; }
 

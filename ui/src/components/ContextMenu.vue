@@ -7,13 +7,13 @@ import { isLocal } from '../util/paths';
 import { HIDDEN_KEY, kbd } from '../util/kbd';
 import { ui } from '../state/prefs';
 import { act, menu, toast } from '../state/overlay';
-import { collapseAllGroups, disconnect, groupNames, moveServer, recent, srvBy, srvState, toggleGroup } from '../state/servers';
+import { collapseAllGroups, disconnect, emptyGroups, groupNames, moveServer, recent, srvBy, srvState, toggleGroup } from '../state/servers';
 import {
   COLS, copyEntryPath, copyTo, inDrives, isText, newFolder, openChmod, openFile, openRow, panes, pickDest, refresh, removeSel, rowByName, setSource, startRename,
 } from '../state/panes';
 import { openTerm, termHere } from '../state/terms';
 import { openPalette } from '../state/palette';
-import { deleteGroup, deleteServer, moveToNewGroup, openServer, renameGroupAsk } from '../state/serverCard';
+import { deleteGroup, deleteServer, moveToNewGroup, newGroup, openServer, renameGroupAsk } from '../state/serverCard';
 import { clipJson, copyJson, openImport, pasteJson } from '../state/importExport';
 import Icon from './Icon.vue';
 
@@ -27,7 +27,7 @@ const opened = () => (menu.key ? menu.id : '');
 watch(opened, id => {
   sub.value = null;
   clip.value = false;
-  if (menu.key === 'grp' || menu.key === 'sort') void clipJson().then(t => { if (opened() === id) clip.value = !!t; });
+  if (menu.key === 'grp' || menu.key === 'sort' || menu.key === 'add') void clipJson().then(t => { if (opened() === id) clip.value = !!t; });
 });
 function openSub(ev: MouseEvent) {
   const item = ev.currentTarget as HTMLElement, box = item.closest('.menu')!.getBoundingClientRect();
@@ -155,12 +155,20 @@ function copyHost() {
       </template>
       <button class="mi" @click="act(() => renameGroupAsk(d.name))"><span class="mi-check"></span>{{ tr('Переименовать…') }}</button>
       <div class="sep"></div>
-      <button class="mi" @click="act(() => openImport('export', d.name))"><span class="mi-check"></span>{{ tr('Экспорт группы…') }}</button>
+      <button class="mi" :disabled="emptyGroups.has(d.name)" @click="act(() => openImport('export', d.name))"><span class="mi-check"></span>{{ tr('Экспорт группы…') }}</button>
       <button class="mi" @click="act(() => openImport('import', d.name))"><span class="mi-check"></span>{{ tr('Импорт в группу…') }}</button>
-      <button class="mi" :title="tr('Без паролей')" @click="act(() => copyJson({ group: d.name }))"><span class="mi-check"></span>{{ tr('Копировать JSON') }}</button>
+      <button class="mi" :disabled="emptyGroups.has(d.name)" :title="tr('Без паролей')" @click="act(() => copyJson({ group: d.name }))"><span class="mi-check"></span>{{ tr('Копировать JSON') }}</button>
       <button class="mi" :disabled="!clip" :title="clip ? '' : tr('В буфере нет JSON серверов')" @click="act(() => pasteJson(d.name))"><span class="mi-check"></span>{{ tr('Вставить из буфера…') }}</button>
       <div class="sep"></div>
       <button class="mi danger" @click="act(() => deleteGroup(d.name))"><span class="mi-check"></span>{{ tr('Удалить группу…') }}</button>
+    </template>
+
+    <template v-else-if="menu.key === 'add'">
+      <button class="mi" @click="act(() => openServer(null))"><span class="mi-check"><Icon n="server" s="s" class="faint" /></span>{{ tr('Новый сервер') }}</button>
+      <button class="mi" @click="act(newGroup)"><span class="mi-check"><Icon n="folder" s="s" class="faint" /></span>{{ tr('Новая группа') }}</button>
+      <div class="sep"></div>
+      <button class="mi" :disabled="!clip" :title="clip ? '' : tr('В буфере нет JSON серверов')" @click="act(() => pasteJson())"><span class="mi-check"><Icon n="json" s="s" class="faint" /></span>{{ tr('Вставить из буфера') }}</button>
+      <button class="mi" @click="act(() => openImport())"><span class="mi-check"><Icon n="swap" s="s" class="faint" /></span>{{ tr('Импорт из файла') }}</button>
     </template>
 
     <template v-else-if="menu.key === 'sort'">

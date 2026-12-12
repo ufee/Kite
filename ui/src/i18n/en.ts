@@ -339,7 +339,7 @@ export const EN: Record<string, string> = {
   'Экспорт группы…': 'Export group…', 'Импорт в группу…': 'Import into group…', 'Удалить группу…': 'Delete group…',
   'Вручную': 'Manual', 'перетаскиванием': 'by dragging', 'Порядок задаётся перетаскиванием': 'Drag servers to set the order',
   'Сортировка: вручную': 'Sort: manual', 'Ctrl+щелчок: в новой вкладке': 'Ctrl+click: in a new tab',
-  'в группу «{g}»': 'into group “{g}”', 'Удалить из группы серверы, которых нет в файле': 'Delete group servers missing from the file',
+  'в группу': 'into group', 'Как в файле': 'As in the file', 'Имя группы': 'Group name', 'Удалить из группы серверы, которых нет в файле': 'Delete group servers missing from the file',
   'Если такая группа уже есть, они объединятся.': 'If such a group exists, they will be merged.',
   'В ней {n}.': 'It has {n}.', 'На самих серверах ничего не изменится.': 'Nothing changes on the servers themselves.',
   'В ней {n}. Их можно перенести в «{g}» или удалить вместе с группой.': 'It has {n}. Move them to “{g}” or delete them with the group.',
@@ -350,9 +350,11 @@ export const EN: Record<string, string> = {
   'Группа «{g}» удалена вместе с серверами': 'Group “{g}” deleted with its servers',
   'Группа «{a}» объединена с «{b}»': 'Group “{a}” merged into “{b}”', 'Группа «{a}» переименована в «{b}»': 'Group “{a}” renamed to “{b}”',
   'Не удалось сохранить список серверов': 'Could not save the server list', 'Нужно название': 'Name required',
+  'Добавить': 'Add', 'Импорт из файла': 'Import from file', 'Создать': 'Create', 'Перетащите сюда серверы': 'Drag servers here',
+  'Группа «{g}» уже есть': 'Group “{g}” already exists', 'Группа «{g}» удалена': 'Group “{g}” deleted',
   'авто': 'auto', 'Файл…': 'File…', 'для пользователей с ключом «По умолчанию»': 'for users with the “Default” key',
   // servers.json through the clipboard
-  'Копировать JSON': 'Copy JSON', 'Вставить из буфера…': 'Paste from clipboard…', 'JSON скопирован: {n}': 'JSON copied: {n}',
+  'Копировать JSON': 'Copy JSON', 'Вставить из буфера…': 'Paste from clipboard…', 'Вставить из буфера': 'Paste from clipboard', 'JSON скопирован: {n}': 'JSON copied: {n}',
   'Без паролей': 'No passwords', 'Все серверы, без паролей': 'All servers, no passwords',
   'В буфере нет JSON серверов': 'No server JSON in the clipboard',
 };

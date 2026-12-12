@@ -1,12 +1,17 @@
 <script setup lang="ts">
+import { nextTick, ref } from 'vue';
 import { tr, trn } from '../../i18n';
 import { closeDlg } from '../../state/overlay';
+import { groupNames } from '../../state/servers';
 import {
-  allGroups, applyImport, copyAgent, copyExport, exportCount, exportJson, impDiff, impFile, impPaste, parseImport, SAMPLE, saveExport, statusColor,
+  allGroups, applyImport, copyAgent, copyExport, exportCount, exportJson, impDiff, impFile, impPaste, intoOf, NEW_GROUP, parseImport, parsedOf, SAMPLE, saveExport, statusColor,
 } from '../../state/importExport';
 import Icon from '../Icon.vue';
 
 defineProps<{ d: Record<string, any> }>();
+const newEl = ref<HTMLInputElement | null>(null);
+/** "New group…" asks for the name right away. */
+const pickTarget = () => nextTick(() => newEl.value?.focus());
 const groupCount = (list: { group: string }[]) => new Set(list.map(s => s.group)).size;
 const FORMAT = `{ "version": 1,
   "groups": [
@@ -27,7 +32,15 @@ const desc = (s: Record<string, any>) => s.desc ?? s.description;
   <div class="dlg w880">
     <div class="dlg-h">
       <div class="seg"><button :class="{ on: d.tab === 'import' }" @click="d.tab = 'import'">{{ tr('Импорт') }}</button><button :class="{ on: d.tab === 'export' }" @click="d.tab = 'export'">{{ tr('Экспорт') }}</button></div>
-      <span v-if="d.into && d.tab === 'import'" class="muted ell" style="margin-left:12px">{{ tr('в группу «{g}»', { g: d.into }) }}</span>
+      <template v-if="d.tab === 'import'">
+        <span class="muted" style="margin-left:16px;flex:none">{{ tr('в группу') }}</span>
+        <select v-model="d.target" class="fld" style="width:180px;margin-left:8px" @change="pickTarget">
+          <option value="">{{ tr('Как в файле') }}</option>
+          <option v-for="g in groupNames()" :key="g" :value="g">{{ g }}</option>
+          <option :value="NEW_GROUP">{{ tr('Новая группа…') }}</option>
+        </select>
+        <input v-if="d.target === NEW_GROUP" ref="newEl" v-model="d.newName" class="fld" style="width:160px;margin-left:8px" :placeholder="tr('Имя группы')" spellcheck="false" @keydown.enter.prevent>
+      </template>
       <div class="grow"></div><button class="ibtn" :title="tr('Закрыть') + ' · Esc'" @click="closeDlg(null)"><Icon n="x" /></button>
     </div>
     <template v-if="d.tab === 'import'">
@@ -38,7 +51,7 @@ const desc = (s: Record<string, any>) => s.desc ?? s.description;
             <template v-if="d.fileName">
               <Icon n="json" style="width:22px;height:22px;color:var(--ac)" />
               <span style="font-weight:500">{{ d.fileName }}</span>
-              <span class="faint" style="font-size:12px">{{ d.parsed ? trn(d.parsed.length, 'сервер|сервера|серверов') + ' · ' + trn(groupCount(d.parsed), 'группа|группы|групп') : tr('ошибка формата') }}</span>
+              <span class="faint" style="font-size:12px">{{ d.raw ? trn(d.raw.length, 'сервер|сервера|серверов') + ' · ' + trn(groupCount(parsedOf(d)!), 'группа|группы|групп') : tr('ошибка формата') }}</span>
             </template>
             <template v-else>
               <Icon n="json" style="width:22px;height:22px;color:var(--tx3)" />
@@ -72,10 +85,10 @@ const desc = (s: Record<string, any>) => s.desc ?? s.description;
         </div>
       </div>
       <div class="dlg-f">
-        <label class="chk"><input v-model="d.removeMissing" type="checkbox" class="cb">{{ tr(d.into ? 'Удалить из группы серверы, которых нет в файле' : 'Удалить серверы, которых нет в файле') }}<span v-if="impDiff && impDiff.missing" class="faint">({{ impDiff.missing }})</span></label>
+        <label class="chk"><input v-model="d.removeMissing" type="checkbox" class="cb">{{ tr(intoOf(d) ? 'Удалить из группы серверы, которых нет в файле' : 'Удалить серверы, которых нет в файле') }}<span v-if="impDiff && impDiff.missing" class="faint">({{ impDiff.missing }})</span></label>
         <div class="grow"></div>
         <button class="btn ghost" @click="closeDlg(null)">{{ tr('Отмена') }}</button>
-        <button class="btn pri" :disabled="!impDiff || !(impDiff.nNew + impDiff.nChanged + impDiff.nRemoved)" @click="applyImport">{{ tr('Импортировать') }} {{ impDiff ? impDiff.nNew + impDiff.nChanged + impDiff.nRemoved : '' }}</button>
+        <button class="btn pri" :disabled="!impDiff || (d.target === NEW_GROUP && !intoOf(d)) || !(impDiff.nNew + impDiff.nChanged + impDiff.nRemoved)" @click="applyImport">{{ tr('Импортировать') }} {{ impDiff ? impDiff.nNew + impDiff.nChanged + impDiff.nRemoved : '' }}</button>
       </div>
     </template>
     <template v-else>
