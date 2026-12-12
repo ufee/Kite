@@ -36,7 +36,8 @@ export const newServerId = () => 's-' + crypto.randomUUID().slice(0, 8);
 export async function loadServers() {
   const cfg = await backend.serversLoad();
   servers.splice(0, servers.length, ...cfg.servers);
-  groupOrder.splice(0, groupOrder.length, ...cfg.groups);
+  // A blank name (a hand-edited file) would be a group nobody can see the name of.
+  groupOrder.splice(0, groupOrder.length, ...cfg.groups.filter(g => g.trim()));
   // A saved group without servers can only be one made by hand.
   const used = new Set(servers.map(s => s.group));
   emptyGroups.clear();

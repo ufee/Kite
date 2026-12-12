@@ -242,7 +242,7 @@ function startThumbDrag(e: MouseEvent) {
               <button class="grp" :class="{ closed: g.closed }" :title="tr(g.closed ? 'Развернуть группу' : 'Свернуть группу')" :draggable="!ui.search"
                       @click="toggleGroup(g.name)" @dragstart="grpDragStart(g.name, $event)" @dragend="grpDragEnd">
                 <Icon n="chev" s="xs" class="chev" /><span class="grp-name">{{ g.name }}</span>
-                <span class="grp-count"><span v-if="g.closed && g.live" class="live" :title="tr('Подключено: {n}', { n: g.live })"></span>{{ ui.search ? g.items.length : g.total }}</span>
+                <span v-if="g.total" class="grp-count"><span v-if="g.closed && g.live" class="live" :title="tr('Подключено: {n}', { n: g.live })"></span>{{ ui.search ? g.items.length : g.total }}</span>
               </button>
               <button class="ibtn grp-add" :title="tr('Добавить сервер в «{g}»', { g: g.name })" @click="openServer(null, false, g.name)"><Icon n="plus" s="s" /></button>
             </div>
@@ -279,7 +279,7 @@ function startThumbDrag(e: MouseEvent) {
         </template>
         <div class="grp-line"></div>
       </div>
-      <div class="side-add"><button class="srv mini srv-add" :title="tr('Добавить сервер')" @click="openServer(null)"><Icon n="plus" s="l" class="srv-ico" /></button></div>
+      <div class="side-add"><button class="srv mini srv-add" :title="tr('Добавить')" @click="openMenu('add', $event)"><Icon n="plus" s="l" class="srv-ico" /></button></div>
     </template>
     <div ref="thumb" class="side-thumb" @mousedown.prevent="startThumbDrag"></div>
     <div class="handle-v" :title="tr('Изменить ширину · двойной щелчок: свернуть')" @mousedown.prevent="startSideDrag" @dblclick="toggleSide"></div>

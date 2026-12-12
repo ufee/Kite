@@ -39,7 +39,7 @@ const desc = (s: Record<string, any>) => s.desc ?? s.description;
           <option v-for="g in groupNames()" :key="g" :value="g">{{ g }}</option>
           <option :value="NEW_GROUP">{{ tr('Новая группа…') }}</option>
         </select>
-        <input v-if="d.target === NEW_GROUP" ref="newEl" v-model="d.newName" class="fld" style="width:160px;margin-left:8px" :placeholder="tr('Имя группы')" spellcheck="false">
+        <input v-if="d.target === NEW_GROUP" ref="newEl" v-model="d.newName" class="fld" style="width:160px;margin-left:8px" :placeholder="tr('Имя группы')" spellcheck="false" @keydown.enter.prevent>
       </template>
       <div class="grow"></div><button class="ibtn" :title="tr('Закрыть') + ' · Esc'" @click="closeDlg(null)"><Icon n="x" /></button>
     </div>

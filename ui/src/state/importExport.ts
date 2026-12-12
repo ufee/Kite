@@ -98,7 +98,8 @@ let reads = 0;
 export const impDiff = computed(() => {
   const d = dlg.value;
   const parsed = d?.kind === 'import' ? parsedOf(d.data) : null;
-  if (!d || !parsed) return null;
+  // A new group without a name yet: no preview rather than one for the groups of the file.
+  if (!d || !parsed || (d.data.target === NEW_GROUP && !intoOf(d.data))) return null;
   const into = intoOf(d.data);
   const rows: { s: Parsed | Server; status: Status; text: string }[] = [], codes = new Set<string>();
   for (const s of parsed) {
