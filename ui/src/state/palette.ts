@@ -8,7 +8,7 @@ import { theme, toggleTheme, ui } from './prefs';
 import { ask, closeMenu } from './overlay';
 import { label, recent, recentDirs, servers, srvState } from './servers';
 import { other, paneFor, setSource, swapPanes } from './panes';
-import { newTermHere } from './terms';
+import { newTermHere, termFor } from './terms';
 import { setView } from './layout';
 import { openServer } from './serverCard';
 import { openImport } from './importExport';
@@ -76,6 +76,7 @@ export const palItems = computed<PalItem[]>(() => {
 
 /** Alt+Enter opens the server or folder in the other pane. */
 function openFrom(src: Src, user: string | undefined, alt: boolean, path?: string) {
+  if (ui.view === 'term' && pal.target == null) { termFor(src, user, path, alt); return; }
   const base = pal.target ?? paneFor(src), i = alt ? other(base) : base;
   ui.focus = i;
   setSource(i, src, user, path);

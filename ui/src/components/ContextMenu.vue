@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import type { Entry } from '../backend';
 import { tr } from '../i18n';
 import { copyText } from '../util/format';
@@ -7,14 +7,36 @@ import { isLocal } from '../util/paths';
 import { HIDDEN_KEY, kbd } from '../util/kbd';
 import { ui } from '../state/prefs';
 import { act, menu, toast } from '../state/overlay';
-import { collapseAllGroups, disconnect, recent, srvBy, srvState, toggleGroup } from '../state/servers';
+import { collapseAllGroups, disconnect, groupNames, moveServer, recent, srvBy, srvState, toggleGroup } from '../state/servers';
 import {
   COLS, copyEntryPath, copyTo, inDrives, isText, newFolder, openChmod, openFile, openRow, panes, pickDest, refresh, removeSel, rowByName, setSource, startRename,
 } from '../state/panes';
 import { openTerm, termHere } from '../state/terms';
 import { openPalette } from '../state/palette';
-import { deleteServer, openServer } from '../state/serverCard';
+import { deleteGroup, deleteServer, moveToNewGroup, openServer, renameGroupAsk } from '../state/serverCard';
+import { openImport } from '../state/importExport';
 import Icon from './Icon.vue';
+
+/* A submenu flies out beside its item: on the right, or on the left when the screen ends. */
+const sub = ref<{ top: number; side: 'left' | 'right' } | null>(null);
+const subEl = ref<HTMLElement | null>(null);
+watch(() => menu.id, () => { sub.value = null; });
+function openSub(ev: MouseEvent) {
+  const item = ev.currentTarget as HTMLElement, box = item.closest('.menu')!.getBoundingClientRect();
+  sub.value = { top: item.offsetTop - 6, side: box.right + 240 > innerWidth ? 'left' : 'right' };
+  // A long list of groups would run off the bottom: lift it until it fits.
+  nextTick(() => {
+    const el = subEl.value, s = sub.value;
+    if (!el || !s) return;
+    const over = box.top + s.top + el.offsetHeight - (innerHeight - 8);
+    if (over > 0) s.top = Math.max(-box.top + 8, s.top - over);
+  });
+}
+/** Another item of the main menu closes the submenu; the padding on the way to it does not. */
+function menuOver(ev: MouseEvent) {
+  const mi = (ev.target as Element).closest('.mi');
+  if (sub.value && mi && !mi.classList.contains('mi-sub') && !mi.closest('.menu.sub')) sub.value = null;
+}
 
 const d = computed(() => menu.data);
 const pane = computed(() => (typeof d.value.i === 'number' ? panes[d.value.i] : null));
@@ -30,7 +52,7 @@ function copyHost() {
 </script>
 
 <template>
-  <div v-if="menu.key" class="menu" :style="{ left: menu.x + 'px', top: menu.y + 'px', visibility: menu.ready ? 'visible' : 'hidden' }" @contextmenu.prevent>
+  <div v-if="menu.key" class="menu" :style="{ left: menu.x + 'px', top: menu.y + 'px', visibility: menu.ready ? 'visible' : 'hidden' }" @contextmenu.prevent @mouseover="menuOver">
     <template v-if="menu.key === 'src' && pane">
       <button class="mi" @click="act(() => setSource(d.i, 'local'))"><span class="mi-check"><Icon v-if="isLocal(pane.src)" n="check" s="s" /></span><Icon n="pc" s="s" class="faint" />{{ tr('Этот ПК') }}</button>
       <div class="sep"></div>
@@ -102,6 +124,14 @@ function copyHost() {
       <button class="mi" @click="act(() => openTerm(menuSrv!.id))"><span class="mi-check"><Icon n="term" s="s" class="faint" /></span>{{ tr('Терминал') }}</button>
       <div class="sep"></div>
       <button class="mi" @click="act(() => openServer(menuSrv!.id))"><span class="mi-check"></span>{{ tr('Изменить…') }}</button>
+      <button class="mi mi-sub" :class="{ hl: sub }" @mouseenter="openSub" @click="openSub"><span class="mi-check"></span>{{ tr('Переместить в группу') }}<Icon n="chev" s="s" class="mi-more" /></button>
+      <div v-if="sub" ref="subEl" class="menu sub" :class="sub.side" :style="{ top: sub.top + 'px' }">
+        <button v-for="g in groupNames()" :key="g" class="mi" :disabled="g === menuSrv.group" @click="act(() => moveServer(menuSrv!.id, g))">
+          <span class="mi-check"><Icon v-if="g === menuSrv.group" n="check" s="s" /></span><span class="ell">{{ g }}</span>
+        </button>
+        <div class="sep"></div>
+        <button class="mi" @click="act(() => moveToNewGroup(menuSrv!.id))"><span class="mi-check"><Icon n="plus" s="s" class="faint" /></span>{{ tr('Новая группа…') }}</button>
+      </div>
       <button class="mi" @click="act(copyHost)"><span class="mi-check"></span>{{ tr('Копировать адрес') }}<span class="mi-note">{{ menuSrv.host }}</span></button>
       <button v-if="srvState(menuSrv.id) === 'live'" class="mi" @click="act(() => disconnect(menuSrv!.id))"><span class="mi-check"></span>{{ tr('Отключиться') }}</button>
       <div class="sep"></div>
@@ -112,15 +142,21 @@ function copyHost() {
       <button class="mi" @click="act(() => openServer(null, false, d.name))"><span class="mi-check"><Icon n="plus" s="s" class="faint" /></span>{{ tr('Добавить сервер') }}</button>
       <!-- A search shows every group open: the collapse would look like nothing happened. -->
       <template v-if="!ui.search">
-        <div class="sep"></div>
         <button class="mi" @click="act(() => toggleGroup(d.name))"><span class="mi-check"><Icon :n="ui.closed[d.name] ? 'chev' : 'chevUp'" s="s" class="faint" /></span>{{ tr(ui.closed[d.name] ? 'Развернуть группу' : 'Свернуть группу') }}</button>
       </template>
+      <button class="mi" @click="act(() => renameGroupAsk(d.name))"><span class="mi-check"></span>{{ tr('Переименовать…') }}</button>
+      <div class="sep"></div>
+      <button class="mi" @click="act(() => openImport('export', d.name))"><span class="mi-check"></span>{{ tr('Экспорт группы…') }}</button>
+      <button class="mi" @click="act(() => openImport('import', d.name))"><span class="mi-check"></span>{{ tr('Импорт в группу…') }}</button>
+      <div class="sep"></div>
+      <button class="mi danger" @click="act(() => deleteGroup(d.name))"><span class="mi-check"></span>{{ tr('Удалить группу…') }}</button>
     </template>
 
     <template v-else-if="menu.key === 'sort'">
       <div class="mi-h">{{ tr('Сортировка') }}</div>
       <button class="mi" @click="act(() => { ui.sideSort = 'name'; })"><span class="mi-check"><Icon v-if="ui.sideSort === 'name'" n="check" s="s" /></span>{{ tr('По имени') }}</button>
       <button class="mi" @click="act(() => { ui.sideSort = 'recent'; })"><span class="mi-check"><Icon v-if="ui.sideSort === 'recent'" n="check" s="s" /></span>{{ tr('Недавние сверху') }}</button>
+      <button class="mi" :title="tr('Порядок задаётся перетаскиванием')" @click="act(() => { ui.sideSort = 'manual'; })"><span class="mi-check"><Icon v-if="ui.sideSort === 'manual'" n="check" s="s" /></span>{{ tr('Вручную') }}<span class="mi-note">{{ tr('перетаскиванием') }}</span></button>
       <template v-if="!ui.collapsed">
         <div class="sep"></div>
         <button class="mi" @click="act(() => collapseAllGroups(true))"><span class="mi-check"></span>{{ tr('Свернуть группы') }}</button>

@@ -16,6 +16,8 @@ On macOS read ⌘ for Ctrl and ⌥ for Alt (the app shows them so); Ctrl keeps i
 | Ctrl 1 / 2 / 3 | Files only · both · terminal only |
 | Ctrl ` | Show or hide the terminal |
 | Ctrl , | Settings |
+| Enter · Esc | In a dialog: the main button · close |
+| Ctrl + click a server | In terminal-only view: a new terminal tab |
 
 ## File panes
 

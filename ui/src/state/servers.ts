@@ -37,7 +37,10 @@ export async function loadServers() {
   groupOrder.splice(0, groupOrder.length, ...cfg.groups);
 }
 export function saveServers() {
-  for (const g of new Set(servers.map(s => s.group))) if (!groupOrder.includes(g)) groupOrder.push(g);
+  // A group lives as long as it has servers: an emptied or renamed one leaves the order too.
+  const used = new Set(servers.map(s => s.group));
+  groupOrder.splice(0, groupOrder.length, ...groupOrder.filter(g => used.has(g)));
+  for (const g of used) if (!groupOrder.includes(g)) groupOrder.push(g);
   return backend.serversSave({ servers: servers.map(s => ({ ...s, users: s.users.map(u => ({ ...u })) })), groups: [...groupOrder] });
 }
 
@@ -73,8 +76,10 @@ export function touchDir(src: Src, user: string, path: string) {
   if (recentDirs.length > 10) recentDirs.pop();
 }
 
+/** "Manual" keeps the order of the list itself: servers.json stores it as is. */
 export const sortedServers = (list: Server[]) =>
-  [...list].sort((a, b) => (ui.sideSort === 'recent' ? (lastUsed[b.id] || 0) - (lastUsed[a.id] || 0) : 0) || collator.compare(a.code, b.code));
+  ui.sideSort === 'manual' ? [...list]
+    : [...list].sort((a, b) => (ui.sideSort === 'recent' ? (lastUsed[b.id] || 0) - (lastUsed[a.id] || 0) : 0) || collator.compare(a.code, b.code));
 
 /** Group names in sidebar order: the saved order first, then the ones that are only in the list. */
 export function groupNames(): string[] {
@@ -88,6 +93,46 @@ export function moveGroup(name: string, before: string | null) {
   if (at < 0) order.push(name); else order.splice(at, 0, name);
   groupOrder.splice(0, groupOrder.length, ...order);
   saveServers().catch(() => toast('Не удалось сохранить порядок групп', 'bad'));
+}
+
+/** Rewrites the list in the order the sidebar shows it and makes that order the manual one. */
+function freezeOrder() {
+  if (ui.sideSort === 'manual') return;
+  const list = groupNames().flatMap(g => sortedServers(servers.filter(s => s.group === g)));
+  servers.splice(0, servers.length, ...list);
+  ui.sideSort = 'manual';
+  toast('Сортировка: вручную', 'info', null, 2200);
+}
+
+/**
+ * Moves a server to a group. With `before` (a server id, or null for the end of the group) it also
+ * takes that place, which turns the manual order on; without it only the group changes.
+ */
+export function moveServer(id: ServerId, group: string, before?: ServerId | null) {
+  const s = srvBy(id);
+  if (!s || (s.group === group && before === undefined)) return;
+  if (before !== undefined) freezeOrder();
+  servers.splice(servers.indexOf(s), 1);
+  s.group = group;
+  let at = before ? servers.findIndex(x => x.id === before) : -1;
+  if (at < 0) {
+    const last = servers.map(x => x.group).lastIndexOf(group);
+    at = last < 0 ? servers.length : last + 1;
+  }
+  servers.splice(at, 0, s);
+  saveServers().catch(() => toast('Не удалось сохранить список серверов', 'bad'));
+}
+
+/** Renames a group; a name that is already taken merges the two, in the place of the existing one. */
+export function renameGroup(from: string, to: string) {
+  to = to.trim();
+  if (!to || to === from) return;
+  const merge = groupNames().includes(to);
+  if (!merge) { const k = groupOrder.indexOf(from); if (k >= 0) groupOrder[k] = to; }
+  for (const s of servers) if (s.group === from) s.group = to;
+  if (ui.closed[from] !== undefined) { if (!merge) ui.closed[to] = ui.closed[from]; delete ui.closed[from]; }
+  saveServers().catch(() => toast('Не удалось сохранить список серверов', 'bad'));
+  toast(tr(merge ? 'Группа «{a}» объединена с «{b}»' : 'Группа «{a}» переименована в «{b}»', { a: from, b: to }), 'ok');
 }
 
 export const sideGroups = computed(() => {

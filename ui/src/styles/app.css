@@ -164,6 +164,12 @@ svg { flex: none; display: block; }
 .grp-body.closed { grid-template-rows: 0fr; opacity: 0; }
 .grp-body > div { overflow: hidden; min-height: 0; }
 .grp-line { height: 1px; background: var(--line); margin: 8px 12px 6px; }
+/* A dragged server: a line where it lands among the rows (the group body clips anything outside it,
+   so the line sits on the row's own edge), or the whole header lit when only the group changes. */
+.srv-wrap.dragging { opacity: .45; }
+.srv-wrap.drop-line::before { content: ''; position: absolute; left: 6px; right: 6px; top: 0; height: 2px; border-radius: 1px; background: var(--ac); z-index: 1; }
+.srv-wrap.drop-line.to-after::before { top: auto; bottom: 0; }
+.grp-wrap.drop-into .grp { color: var(--tx); background: var(--acbg); }
 
 /* Server row: one line, code only; description lives in the tooltip. */
 .srv-wrap { position: relative; }
@@ -339,6 +345,12 @@ svg { flex: none; display: block; }
 .mi-check { width: 16px; display: flex; color: var(--ac); flex: none; }
 .mi-note { margin-left: auto; padding-left: 16px; font-size: 12px; color: var(--tx3); overflow: hidden; text-overflow: ellipsis; }
 .mi-h { height: 26px; display: flex; align-items: center; padding: 0 10px; font-size: 12px; color: var(--tx3); }
+.mi-more { margin-left: auto; margin-right: -4px; color: var(--tx3); transform: rotate(-90deg); flex: none; }
+/* A submenu: placed against its parent menu, which is fixed and so holds it. */
+.menu.sub { position: absolute; max-height: calc(100vh - 16px); overflow-y: auto; }
+.menu.sub.right { left: calc(100% + 4px); }
+.menu.sub.left { right: calc(100% + 4px); }
+.menu.sub .mi:disabled { color: var(--tx2); }
 .sep { height: 1px; background: var(--line); margin: 6px 4px; }
 
 /* Floating windows: place, size and z-index come from JS. They sit above the panes, below menus and dialogs. */
@@ -391,6 +403,7 @@ svg { flex: none; display: block; }
 /* ---------- Dialogs ---------- */
 .scrim { position: fixed; inset: 0; background: var(--scrim); display: flex; align-items: center; justify-content: center; z-index: 70; animation: fade .15s ease-out; }
 .scrim.top { align-items: flex-start; padding-top: 64px; }
+.scrim:focus { outline: none; }
 .dlg { width: 560px; max-height: calc(100vh - 80px); display: flex; flex-direction: column; border-radius: 12px; background: var(--raise); box-shadow: var(--shadow); overflow: hidden; }
 :root[data-theme="light"] .dlg { box-shadow: var(--shadow), 0 0 0 1px var(--line); }
 .dlg.w720 { width: 720px; } .dlg.w880 { width: 880px; } .dlg.w440 { width: 440px; }
@@ -412,6 +425,7 @@ select.fld { appearance: none; background-image: var(--chev); background-positio
 .fld-err { color: var(--bad); font-size: 12px; margin-top: 4px; }
 .set-grid { display: grid; grid-template-columns: 150px minmax(0,1fr); row-gap: 12px; align-items: center; }
 .h3 { margin: 0 0 10px; font-size: 13px; font-weight: 600; }
+.h3-note { margin-left: 8px; font-size: 12px; font-weight: 400; }
 
 /* "Copy to" destination picker */
 .dest-top { display: flex; gap: 8px; }

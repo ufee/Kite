@@ -46,17 +46,33 @@ pub fn contract(path: &Path) -> String {
     }
 }
 
-/// Private keys in `~/.ssh` that have a `.pub` next to them, by file name.
+/// Private keys in `~/.ssh`, by file name. A `.pub` next to a key is not needed: an OpenSSH key
+/// keeps its public half inside, and plenty of keys are copied over without one.
 pub fn list() -> Vec<String> {
-    let Ok(dir) = std::fs::read_dir(ssh_dir()) else { return Vec::new() };
-    let mut names: Vec<String> = dir
+    list_in(&ssh_dir())
+}
+
+fn list_in(dir: &Path) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+    let mut names: Vec<String> = entries
         .filter_map(|e| e.ok())
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()) && is_private_key(&e.path()))
         .filter_map(|e| e.file_name().into_string().ok())
-        .filter(|n| !n.ends_with(".pub") && ssh_dir().join(format!("{n}.pub")).is_file())
         .collect();
     names.sort_by(|a, b| (a != "id_ed25519").cmp(&(b != "id_ed25519")).then(a.cmp(b)));
     names
+}
+
+/// The first line tells: `-----BEGIN … PRIVATE KEY-----` (OpenSSH, PKCS#1, PKCS#8, SEC1).
+/// Only the head is read: `known_hosts` and the like can be large.
+fn is_private_key(path: &Path) -> bool {
+    use std::io::Read;
+    let Ok(mut f) = std::fs::File::open(path) else { return false };
+    let mut head = [0u8; 64];
+    let n = f.read(&mut head).unwrap_or(0);
+    let head = String::from_utf8_lossy(&head[..n]);
+    let line = head.lines().next().unwrap_or("").trim();
+    line.starts_with("-----BEGIN ") && line.ends_with("PRIVATE KEY-----")
 }
 
 /// A key file as read from disk. An OpenSSH key keeps its public half in the clear even when
@@ -268,5 +284,23 @@ mod tests {
         assert_eq!(expand("%USERPROFILE%\\.ssh\\work"), h.join(".ssh\\work"));
         let picked = h.join(".ssh").join("work");
         assert_eq!(expand(&contract(&picked)), if cfg!(windows) { h.join(".ssh\\work") } else { picked });
+    }
+
+    #[test]
+    fn lists_private_keys_with_or_without_pub() {
+        let dir = std::env::temp_dir().join(format!("kite-keys-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let put = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+        // Built at run time: a literal key header here trips the secret scan in CI.
+        let head = |kind: &str| format!("-----BEGIN {kind} PRIVATE KEY-----");
+        put("work", &format!("{}\nAAAA\n", head("OPENSSH")));
+        put("work.pub", "ssh-ed25519 AAAA work");
+        put("legacy", &format!("{}\r\nAAAA\r\n", head("RSA")));
+        put("id_ed25519", &format!("{}\n", head("OPENSSH")));
+        put("known_hosts", "example.com ssh-ed25519 AAAA\n");
+        put("config", "Host *\n");
+        put("empty", "");
+        assert_eq!(list_in(&dir), ["id_ed25519", "legacy", "work"]);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

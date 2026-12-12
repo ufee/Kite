@@ -28,7 +28,7 @@ export function dropToast(id: number) {
  * A stack: the top one is visible, the ones below wait. A host key request that arrives
  * while another one is shown goes under it, so requests are answered in arrival order.
  */
-export type DlgKind = 'confirm' | 'conflict' | 'hostkey' | 'server' | 'import' | 'chmod' | 'settings' | 'dest' | 'file' | 'keys' | 'passphrase';
+export type DlgKind = 'confirm' | 'conflict' | 'hostkey' | 'server' | 'import' | 'chmod' | 'settings' | 'dest' | 'file' | 'keys' | 'passphrase' | 'name';
 interface Dlg {
   id: number;
   kind: DlgKind;
@@ -67,9 +67,12 @@ export function dropDialogs(kind: DlgKind, match: (data: Record<string, any>) =>
 
 export const confirmBox = (title: string, text: string, ok: string, danger = false) =>
   ask<boolean>('confirm', { title: tr(title), text: tr(text), ok: tr(ok), danger });
-/** Two answers besides "cancel": `ok` is the main one. */
-export const choiceBox = (title: string, text: string, ok: string, alt: string) =>
-  ask<'ok' | 'alt'>('confirm', { title: tr(title), text: tr(text), ok: tr(ok), alt: tr(alt) });
+/** Two answers besides "cancel": `ok` is the main one, Enter picks it. `altDanger` marks the other one as the risky one. */
+export const choiceBox = (title: string, text: string, ok: string, alt: string, altDanger = false) =>
+  ask<'ok' | 'alt'>('confirm', { title: tr(title), text: tr(text), ok: tr(ok), alt: tr(alt), altDanger });
+/** A one-line name: the trimmed text, or null when cancelled. */
+export const nameBox = (title: string, value: string, ok: string, text = '') =>
+  ask<string>('name', { title: tr(title), text: tr(text), value, ok: tr(ok), err: '' });
 
 /* ---------- Menus ---------- */
 export type MenuKey = 'src' | 'user' | 'cols' | 'row' | 'blank' | 'srv' | 'grp' | 'sort';

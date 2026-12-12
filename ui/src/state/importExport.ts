@@ -5,6 +5,7 @@ import { lang, tr } from '../i18n';
 import { collator, copyText, MB } from '../util/format';
 import { ask, closeDlg, dlg, toast } from './overlay';
 import { groupOrder, newServerId, saveServers, servers, srvByCode } from './servers';
+import { ui } from './prefs';
 import { dropServer } from './serverCard';
 
 type Parsed = ImportServer;
@@ -55,10 +56,14 @@ export const allGroups = computed(() => {
   return names.map(name => ({ name, total: servers.filter(s => s.group === name).length })).filter(g => g.total);
 });
 
-export function openImport(tab: 'import' | 'export' = 'import') {
+/**
+ * With a group the dialog works on it alone: the export ticks only that group, the import puts every
+ * server of the file into it, and "delete the missing ones" looks only inside it.
+ */
+export function openImport(tab: 'import' | 'export' = 'import', group?: string) {
   const sel: Record<string, boolean> = {};
-  for (const g of allGroups.value) sel[g.name] = true;
-  ask('import', { tab, fileName: '', text: '', parsed: null, err: '', removeMissing: false, over: false, exportGroups: sel, exportUsers: true });
+  for (const g of allGroups.value) sel[g.name] = !group || g.name === group;
+  ask('import', { tab, fileName: '', text: '', parsed: null, err: '', removeMissing: false, over: false, exportGroups: sel, exportUsers: true, into: tab === 'import' ? group ?? '' : '' });
 }
 
 /** The core checks the file (version, code, duplicates); the diff with the list is made here. */
@@ -69,7 +74,7 @@ export async function parseImport(text: string, fileName: string) {
   try {
     const list = await backend.importRead(text);
     if (read !== reads) return;
-    d.parsed = list.map(s => ({ ...s, group: s.group || tr('Без группы') }));
+    d.parsed = list.map(s => ({ ...s, group: d.into || s.group || tr('Без группы') }));
   } catch (e) {
     if (read === reads) d.err = isBackendError(e) ? e.title : String(e);
   }
@@ -94,7 +99,7 @@ export const impDiff = computed(() => {
     if (sig(cur.users, cur.defaultUser) !== sig(s.users, s.defUser)) ch.push(tr('пользователи'));
     rows.push({ s, status: ch.length ? 'changed' : 'same', text: ch.length ? ch.join(', ') : tr('без изменений') });
   }
-  const missing = servers.filter(s => !codes.has(s.code));
+  const missing = servers.filter(s => !codes.has(s.code) && (!d.data.into || s.group === d.data.into));
   if (d.data.removeMissing) for (const s of missing) rows.push({ s, status: 'removed', text: tr('будет удалён') });
   const order: Record<Status, number> = { new: 0, changed: 1, removed: 2, same: 3 };
   rows.sort((a, b) => order[a.status] - order[b.status] || collator.compare(a.s.code, b.s.code));
@@ -145,10 +150,11 @@ export async function applyImport() {
 export const exportJson = computed(() => {
   const d = dlg.value;
   if (d?.kind !== 'import') return '';
-  // By code, not by the sidebar's sort: the same list gives the same file.
+  // By code, not by the sidebar's sort: the same list gives the same file. The manual order is the list's own, so it stays.
+  const order = (list: Server[]) => (ui.sideSort === 'manual' ? list : list.sort((a, b) => collator.compare(a.code, b.code)));
   const groups = allGroups.value.map(g => g.name).filter(n => d.data.exportGroups[n]).map(name => ({
     name,
-    servers: servers.filter(s => s.group === name).sort((a, b) => collator.compare(a.code, b.code)).map(s => ({
+    servers: order(servers.filter(s => s.group === name)).map(s => ({
       code: s.code, description: s.description, host: s.host, port: s.port,
       ...(d.data.exportUsers ? { users: s.users.map(u => ({ name: u.name, ...(u.name === s.defaultUser ? { default: true } : {}), ...(u.key !== 'auto' ? { key: u.key } : {}) })) } : {}),
     })),

@@ -5,19 +5,23 @@ import { lang, tr } from '../i18n';
 import { kbd } from '../util/kbd';
 import { ui } from '../state/prefs';
 import { openMenu } from '../state/overlay';
-import { groupNames, moveGroup, servers, sideGroups, srvState, srvTitle, toggleGroup } from '../state/servers';
+import { groupNames, moveGroup, moveServer, servers, sideGroups, srvBy, srvState, srvTitle, toggleGroup } from '../state/servers';
 import { other, paneFor, panes, setSource } from '../state/panes';
-import { openTerm } from '../state/terms';
+import { curTerm, openTerm, termFor } from '../state/terms';
 import { sideWidth, startSideDrag, toggleSide } from '../state/layout';
 import { openServer } from '../state/serverCard';
 import { openImport } from '../state/importExport';
 import Icon from './Icon.vue';
 
 const paneMarks = (id: ServerId) => panes.map((p, i) => (p.src === id ? i : -1)).filter(i => i >= 0);
+/** The server being worked with: the current terminal tab's when only the terminal is shown. */
+const isOn = (id: ServerId) => (ui.view === 'term' ? curTerm.value?.src === id : panes[ui.focus].src === id);
 
-/** Ctrl+click opens the server in the other pane. */
+/** Ctrl+click opens the server in the other pane, or in a new tab when only the terminal is shown. */
 function pickServer(id: ServerId, ev?: MouseEvent) {
-  const base = paneFor(id), i = ev && (ev.ctrlKey || ev.metaKey) ? other(base) : base;
+  const ctrl = !!ev && (ev.ctrlKey || ev.metaKey);
+  if (ui.view === 'term') { termFor(id, undefined, undefined, ctrl); return; }
+  const base = paneFor(id), i = ctrl ? other(base) : base;
   ui.focus = i;
   setSource(i, id);
 }
@@ -52,9 +56,6 @@ function grpDragOver(name: string, ev: DragEvent) {
   const head = (ev.currentTarget as HTMLElement).querySelector('.grp')!.getBoundingClientRect();
   dropTo.value = { name, after: ev.clientY > head.top + head.height / 2 };
 }
-function grpDragLeave(ev: DragEvent) {
-  if (!(ev.currentTarget as HTMLElement).contains(ev.relatedTarget as Node)) dropTo.value = null;
-}
 function grpDrop() {
   const from = dragFrom.value, to = dropTo.value;
   grpDragEnd();
@@ -68,6 +69,65 @@ function grpDragEnd() {
   dragFrom.value = null;
   dropTo.value = null;
 }
+
+/* Servers: dropped on another group the server moves there; dropped among the rows it also takes
+   that place, which needs the manual order. In a sorted list a move to another group shows the
+   group, not a line: the server lands where the sort puts it. */
+type SrvDrop = { group: string; before?: ServerId | null; mark?: ServerId; after?: boolean };
+const srvFrom = ref<ServerId | null>(null);
+const srvTo = ref<SrvDrop | null>(null);
+const srvClass = (id: ServerId) => {
+  const to = srvTo.value;
+  return { dragging: srvFrom.value === id, 'drop-line': to?.mark === id, 'to-after': to?.mark === id && to.after };
+};
+function srvDragStart(id: ServerId, ev: DragEvent) {
+  if (ui.search) { ev.preventDefault(); return; }
+  srvFrom.value = id;
+  ev.dataTransfer?.setData('application/x-kite-server', id);
+  if (ev.dataTransfer) ev.dataTransfer.effectAllowed = 'move';
+}
+function srvDragOver(g: (typeof sideGroups.value)[number], ev: DragEvent) {
+  const from = srvBy(srvFrom.value);
+  if (!from) return;
+  ev.preventDefault();
+  if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'move';
+  const same = from.group === g.name;
+  if (g.closed || (!same && ui.sideSort !== 'manual')) { srvTo.value = same ? null : { group: g.name }; return; }
+  const ids = g.items.map(s => s.id), el = ev.target as Element;
+  const row = el.closest<HTMLElement>('.srv-wrap');
+  let to: SrvDrop;
+  if (row?.dataset.id) {
+    const id = row.dataset.id, r = row.getBoundingClientRect(), after = ev.clientY > r.top + r.height / 2;
+    to = { group: g.name, before: after ? ids[ids.indexOf(id) + 1] ?? null : id, mark: id, after };
+  } else if (el.closest('.grp-head')) to = { group: g.name, before: ids[0] ?? null, mark: ids[0] };
+  else to = { group: g.name, before: null, mark: ids[ids.length - 1], after: true };
+  // Its own place: nothing to show, nothing to do.
+  const k = ids.indexOf(from.id);
+  srvTo.value = same && (to.before === from.id || to.before === (ids[k + 1] ?? null)) ? null : to;
+}
+function srvDrop() {
+  const id = srvFrom.value, to = srvTo.value;
+  srvDragEnd();
+  if (id && to) moveServer(id, to.group, 'before' in to ? to.before : undefined);
+}
+function srvDragEnd() {
+  srvFrom.value = null;
+  srvTo.value = null;
+}
+
+/* One drop target per group block serves both drags. */
+function wrapOver(g: (typeof sideGroups.value)[number], ev: DragEvent) {
+  if (srvFrom.value) srvDragOver(g, ev); else grpDragOver(g.name, ev);
+}
+function wrapLeave(ev: DragEvent) {
+  if ((ev.currentTarget as HTMLElement).contains(ev.relatedTarget as Node)) return;
+  dropTo.value = null;
+  srvTo.value = null;
+}
+function wrapDrop() {
+  if (srvFrom.value) srvDrop(); else grpDrop();
+}
+const wrapClass = (name: string) => ({ ...grpClass(name), 'drop-into': !!srvTo.value && srvTo.value.group === name && !srvTo.value.mark });
 
 /* The search placeholder disappears before it would be cut: a clipped word reads worse than none. */
 const PH_SPARE = 4;
@@ -171,8 +231,8 @@ function startThumbDrag(e: MouseEvent) {
       </div>
       <div v-else :ref="listRef" class="side-list scroll" @scroll.passive="showThumb">
         <template v-for="g in sideGroups" :key="g.name">
-          <div class="grp-wrap" :class="grpClass(g.name)"
-               @dragover="grpDragOver(g.name, $event)" @dragleave="grpDragLeave" @drop.prevent="grpDrop">
+          <div class="grp-wrap" :class="wrapClass(g.name)"
+               @dragover="wrapOver(g, $event)" @dragleave="wrapLeave" @drop.prevent="wrapDrop">
             <div class="grp-head" @contextmenu.prevent="openMenu('grp', $event, { name: g.name })">
               <button class="grp" :class="{ closed: g.closed }" :title="tr(g.closed ? 'Развернуть группу' : 'Свернуть группу')" :draggable="!ui.search"
                       @click="toggleGroup(g.name)" @dragstart="grpDragStart(g.name, $event)" @dragend="grpDragEnd">
@@ -182,9 +242,10 @@ function startThumbDrag(e: MouseEvent) {
               <button class="ibtn grp-add" :title="tr('Добавить сервер в «{g}»', { g: g.name })" @click="openServer(null, false, g.name)"><Icon n="plus" s="s" /></button>
             </div>
             <div class="grp-body" :class="{ closed: g.closed }"><div>
-              <div v-for="s in g.items" :key="s.id" class="srv-wrap">
-                <button class="srv" :class="{ on: panes[ui.focus].src === s.id, open: paneMarks(s.id).length }" :title="srvTitle(s) + '\n' + kbd(tr('Ctrl+щелчок: в другой панели'))"
-                        :tabindex="g.closed ? -1 : 0" @click="pickServer(s.id, $event)" @contextmenu.prevent="openMenu('srv', $event, { id: s.id })">
+              <div v-for="s in g.items" :key="s.id" class="srv-wrap" :class="srvClass(s.id)" :data-id="s.id">
+                <button class="srv" :class="{ on: isOn(s.id), open: paneMarks(s.id).length }" :title="srvTitle(s) + '\n' + kbd(tr(ui.view === 'term' ? 'Ctrl+щелчок: в новой вкладке' : 'Ctrl+щелчок: в другой панели'))"
+                        :tabindex="g.closed ? -1 : 0" :draggable="!ui.search" @click="pickServer(s.id, $event)" @contextmenu.prevent="openMenu('srv', $event, { id: s.id })"
+                        @dragstart="srvDragStart(s.id, $event)" @dragend="srvDragEnd">
                   <span class="lead"><span class="dot" :class="srvState(s.id)"></span></span>
                   <span class="srv-name">{{ s.code }}</span>
                   <span class="srv-marks"><Icon v-for="k in paneMarks(s.id)" :key="k" :n="k === 0 ? 'pl' : 'pr'" s="s" :class="{ on: k === ui.focus }" /></span>
@@ -205,7 +266,7 @@ function startThumbDrag(e: MouseEvent) {
       <div :ref="listRef" class="side-list scroll mini" @scroll.passive="showThumb">
         <template v-for="g in sideGroups" :key="g.name">
           <div class="grp-line" :title="g.name"></div>
-          <button v-for="s in g.items" :key="s.id" class="srv mini" :class="{ on: panes[ui.focus].src === s.id, open: paneMarks(s.id).length }" :title="srvTitle(s)"
+          <button v-for="s in g.items" :key="s.id" class="srv mini" :class="{ on: isOn(s.id), open: paneMarks(s.id).length }" :title="srvTitle(s)"
                   @click="pickServer(s.id, $event)" @contextmenu.prevent="openMenu('srv', $event, { id: s.id })">
             <span class="lead"><span class="dot" :class="srvState(s.id)"></span></span><span class="srv-name">{{ s.code }}</span>
           </button>

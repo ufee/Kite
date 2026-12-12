@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { nextTick, ref, watch } from 'vue';
 import { closeDlg, dlg } from '../state/overlay';
 import ConfirmDlg from './dialogs/ConfirmDlg.vue';
 import ConflictDlg from './dialogs/ConflictDlg.vue';
@@ -11,14 +12,24 @@ import DestDlg from './dialogs/DestDlg.vue';
 import FileDlg from './dialogs/FileDlg.vue';
 import KeysDlg from './dialogs/KeysDlg.vue';
 import PassphraseDlg from './dialogs/PassphraseDlg.vue';
+import NameDlg from './dialogs/NameDlg.vue';
 
 // A click on the backdrop closes only the dialogs that hold nothing to lose.
-const LIGHT = ['confirm', 'keys', 'chmod', 'settings', 'dest', 'file'];
-const VIEWS = { confirm: ConfirmDlg, conflict: ConflictDlg, hostkey: HostKeyDlg, server: ServerDlg, import: ImportDlg, chmod: ChmodDlg, settings: SettingsDlg, dest: DestDlg, file: FileDlg, keys: KeysDlg, passphrase: PassphraseDlg };
+const LIGHT = ['confirm', 'keys', 'chmod', 'settings', 'dest', 'file', 'name'];
+const VIEWS = {
+  confirm: ConfirmDlg, conflict: ConflictDlg, hostkey: HostKeyDlg, server: ServerDlg, import: ImportDlg, chmod: ChmodDlg,
+  settings: SettingsDlg, dest: DestDlg, file: FileDlg, keys: KeysDlg, passphrase: PassphraseDlg, name: NameDlg,
+};
+
+// The focus moves into a new dialog, so Enter answers it instead of reaching the terminal or the list behind.
+const scrim = ref<HTMLElement | null>(null);
+watch(() => dlg.value?.id, id => {
+  if (id) nextTick(() => { if (scrim.value && !scrim.value.contains(document.activeElement)) scrim.value.focus({ preventScroll: true }); });
+});
 </script>
 
 <template>
-  <div v-if="dlg" class="scrim" @mousedown.self="LIGHT.includes(dlg.kind) && closeDlg(null)">
+  <div v-if="dlg" ref="scrim" class="scrim" tabindex="-1" @mousedown.self="LIGHT.includes(dlg.kind) && closeDlg(null)">
     <component :is="VIEWS[dlg.kind]" :key="dlg.id" :d="dlg.data" />
   </div>
 </template>

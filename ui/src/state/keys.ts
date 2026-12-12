@@ -41,11 +41,29 @@ export function onKey(e: KeyboardEvent) {
     else if (e.altKey && e.code === 'KeyZ') { e.preventDefault(); ui.wrap = !ui.wrap; }
     return;
   }
-  if (top) { if (k === 'Escape') { e.preventDefault(); closeDlg(null); } return; }
+  if (top) {
+    if (k === 'Escape') { e.preventDefault(); closeDlg(null); }
+    else if (k === 'Enter') dlgEnter(e, target);
+    return;
+  }
   if (k === 'Escape' && menu.key) { closeMenu(); return; }
   if (k === 'F1') { e.preventDefault(); openKeys(); return; }
   if (inField || target?.closest?.('.tpanel') || ui.view === 'term') return;
   paneKey(e, ctrl);
+}
+
+/**
+ * Enter presses the dialog's main button: the highlighted one in its footer (where a changed host key
+ * is, that is "Disconnect"). A focused button, a text area, a list with suggestions or a field that
+ * handled Enter itself keep it.
+ */
+function dlgEnter(e: KeyboardEvent, target: Element | null) {
+  if (e.defaultPrevented || e.isComposing || e.shiftKey || e.altKey || modKey(e)) return;
+  if (target?.closest?.('button, a, textarea, select, [contenteditable], input[list]')) return;
+  const btn = document.querySelector<HTMLButtonElement>('.scrim .dlg-f .btn:is(.pri, .danger):not(:disabled)');
+  if (!btn) return;
+  e.preventDefault();
+  btn.click();
 }
 
 function paneKey(e: KeyboardEvent, ctrl: boolean) {

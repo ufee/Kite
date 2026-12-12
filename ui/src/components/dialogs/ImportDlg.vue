@@ -27,6 +27,7 @@ const desc = (s: Record<string, any>) => s.desc ?? s.description;
   <div class="dlg w880">
     <div class="dlg-h">
       <div class="seg"><button :class="{ on: d.tab === 'import' }" @click="d.tab = 'import'">{{ tr('Импорт') }}</button><button :class="{ on: d.tab === 'export' }" @click="d.tab = 'export'">{{ tr('Экспорт') }}</button></div>
+      <span v-if="d.into && d.tab === 'import'" class="muted ell" style="margin-left:12px">{{ tr('в группу «{g}»', { g: d.into }) }}</span>
       <div class="grow"></div><button class="ibtn" :title="tr('Закрыть') + ' · Esc'" @click="closeDlg(null)"><Icon n="x" /></button>
     </div>
     <template v-if="d.tab === 'import'">
@@ -71,7 +72,7 @@ const desc = (s: Record<string, any>) => s.desc ?? s.description;
         </div>
       </div>
       <div class="dlg-f">
-        <label class="chk"><input v-model="d.removeMissing" type="checkbox" class="cb">{{ tr('Удалить серверы, которых нет в файле') }}<span v-if="impDiff && impDiff.missing" class="faint">({{ impDiff.missing }})</span></label>
+        <label class="chk"><input v-model="d.removeMissing" type="checkbox" class="cb">{{ tr(d.into ? 'Удалить из группы серверы, которых нет в файле' : 'Удалить серверы, которых нет в файле') }}<span v-if="impDiff && impDiff.missing" class="faint">({{ impDiff.missing }})</span></label>
         <div class="grow"></div>
         <button class="btn ghost" @click="closeDlg(null)">{{ tr('Отмена') }}</button>
         <button class="btn pri" :disabled="!impDiff || !(impDiff.nNew + impDiff.nChanged + impDiff.nRemoved)" @click="applyImport">{{ tr('Импортировать') }} {{ impDiff ? impDiff.nNew + impDiff.nChanged + impDiff.nRemoved : '' }}</button>
