@@ -15,7 +15,7 @@ Kite даёт ИИ-агенту (Claude Code, Codex, Cursor, любому MCP-к
 
 **Настройки → ИИ-агенты**:
 
-- **Пускать ИИ-агентов к серверам** включает шлюз. Выключено — `kite-cli` ничего не получает, а все команды агентов останавливаются.
+- **Разрешить подключение ИИ-агентов** включает шлюз. Выключено — `kite-cli` ничего не получает, а все команды агентов останавливаются.
 - **Спрашивать подтверждение**, по умолчанию включено. Если выключить, группы в режиме «Спрашивать» работают как «Без вопросов»: агент выполняет команды и добавляет серверы без диалога.
 - **Режим для каждой группы.** Сначала все группы скрыты: агент не видит ничего, пока вы не откроете группы по одной.
 
@@ -36,24 +36,18 @@ CLI из вашего собственного терминала подчиня
 
 ## Как подключить агента
 
-`kite-cli` поставляется рядом с Kite: `kite-cli.exe` рядом с `Kite.exe` в установленной и портативной версии, `Kite.app/Contents/MacOS/kite-cli` на macOS, `kite-cli` рядом с `kite` в tar.gz для Linux. В AppImage `kite-cli` нет: возьмите его из tar.gz той же версии. Если `kite-cli` на месте, в Настройках → ИИ-агенты показаны команды ниже с полным путём и кнопкой копирования.
+`kite-cli` поставляется рядом с Kite: `kite-cli.exe` рядом с `Kite.exe` в установленной и портативной версии, `Kite.app/Contents/MacOS/kite-cli` на macOS, `kite-cli` рядом с `kite` в tar.gz для Linux. В AppImage `kite-cli` нет: возьмите его из tar.gz той же версии. Если `kite-cli` на месте, в Настройках → ИИ-агенты показаны команды для выбранного агента с полным путём и кнопкой копирования.
 
-**Claude Code** — любым способом или обоими:
+Выберите там своего агента и скопируйте его строки. Хватит одного способа, MCP или скилла; скилл меньше занимает контекст агента. Скилл называет этот `kite-cli` полным путём: Kite не добавляет его в PATH.
 
-```sh
-claude mcp add kite -- "<путь>/kite-cli" mcp     # инструменты MCP
-"<путь>/kite-cli" skill --install               # скилл: ~/.claude/skills/kite/SKILL.md
-```
-
-**Codex**, в `~/.codex/config.toml`:
-
-```toml
-[mcp_servers.kite]
-command = "<путь>/kite-cli"
-args = ["mcp"]
-```
-
-**Cursor**, в `~/.cursor/mcp.json` (или в `.cursor/mcp.json` проекта):
+| Агент | MCP | Скилл |
+|---|---|---|
+| Claude Code | `claude mcp add -s user kite -- "<путь>/kite-cli" mcp` | `"<путь>/kite-cli" skill --install claude` → `~/.claude/skills/kite` |
+| Codex | `codex mcp add kite -- "<путь>/kite-cli" mcp` | `"<путь>/kite-cli" skill --install agents` → `~/.agents/skills/kite` |
+| Gemini CLI | `gemini mcp add -s user kite "<путь>/kite-cli" mcp` | `--install agents` |
+| Cursor | запись ниже в `~/.cursor/mcp.json` | `--install agents` |
+| VS Code (Copilot) | `{ "servers": { "kite": { "type": "stdio", "command": "<путь>/kite-cli", "args": ["mcp"] } } }` в настройках MCP пользователя (**MCP: Open User Configuration**) | |
+| Другой агент с MCP | запись ниже в его настройках | `--install agents`, если он читает `~/.agents/skills` (OpenCode читает) |
 
 ```json
 { "mcpServers": { "kite": { "command": "<путь>/kite-cli", "args": ["mcp"] } } }
@@ -72,7 +66,7 @@ args = ["mcp"]
 | `kite-cli run <сервер> [--user u] [--timeout s] [--stdin] -- <команда…>` | `kite_run` | Одна команда по SSH |
 | `kite-cli add --group <имя> [--file путь]` | `kite_add_servers` | Добавляет **новые** серверы в формате [`servers.json`](servers-json.ru.md); в режимах «Спрашивать» Kite показывает их вам до сохранения |
 | `kite-cli mcp` | | MCP-сервер через stdio |
-| `kite-cli skill [--install]` | | Печатает скилл или устанавливает его для Claude Code |
+| `kite-cli skill [--install [claude\|agents]]` | | Печатает скилл или устанавливает его: `claude` (по умолчанию) для Claude Code, `agents` в `~/.agents/skills` для Codex, Cursor, Gemini CLI. Скилл вызывает `kite-cli` по полному пути: Kite не добавляет его в PATH |
 
 - `--user` принимает только пользователя, указанного у этого сервера; без него — пользователь по умолчанию.
 - `--stdin` (в MCP — `stdin`) передаёт команде до 64 КБ текста: скрипт для `bash -s`, конфиг для `tee`. Так агенту не нужно экранировать кавычки, а текст показывается в диалоге вместе с командой. Сама команда — до 16 КБ.

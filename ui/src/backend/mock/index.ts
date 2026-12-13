@@ -743,7 +743,7 @@ export class MockBackend implements Backend {
   async aiAnswer(_id: number, _a: AiAnswer) {}
   async aiRunning(): Promise<AiRunning[]> { return []; }
   async aiStopAll() {}
-  async aiCliPath(): Promise<string | null> { return null; }
+  async aiCliPath(): Promise<string | null> { return 'C:\\Users\\me\\AppData\\Local\\Kite\\kite-cli.exe'; }
 
   /* ---------- Terminal ---------- */
   async ptyOpen(src: Src, user: string, cwd: string, _shell: string, _cols: number, _rows: number,
