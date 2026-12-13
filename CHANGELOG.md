@@ -1,5 +1,15 @@
 # Changelog
 
+## v26.12.7
+
+AI agents on your servers without your keys, Kite at startup.
+
+- AI agents (Claude Code, Codex, Cursor) run commands on your servers through Kite: the keys and passwords stay in Kite. `kite-cli` comes with Kite and works as a command line with a skill for the agent, or as an MCP server (`kite-cli mcp`).
+- **Settings → AI agents**, off by default. Each group is Hidden, List only, Ask, Ask with **Allow for 30 minutes**, or No questions. **Ask to confirm** off lets the Ask groups work without the dialog.
+- The dialog shows who asks, the server, the user and the whole command, with invisible and control characters marked. Agents can also propose new servers for a group.
+- The status bar shows the agent commands running and stops them in one click. Every agent call is written to `agent-log.jsonl`.
+- The tray menu has **Launch at startup** (Windows): Kite starts with the system and waits in the tray.
+
 ## v26.12.6
 
 New groups and pastes from the **+** button.
