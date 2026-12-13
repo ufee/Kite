@@ -384,7 +384,8 @@ mod tests {
         assert!(s.contains("| C:/Users/me/AppData/Local/Kite/kite-cli.exe run <server> --stdin"));
         let code = s.split("```").nth(1).unwrap();
         assert!(!code.contains("\nkite-cli "), "every command uses the path");
-        assert!(s.starts_with("---\nname: kite\n"), "the front matter stays first");
+        // A Windows checkout may turn the file's line ends into CRLF.
+        assert_eq!(s.lines().take(2).collect::<Vec<_>>(), ["---", "name: kite"], "the front matter stays first");
 
         let s = skill_text(Some(std::path::Path::new("/home/a b/kite/kite-cli")));
         assert!(s.contains("\n\"/home/a b/kite/kite-cli\" servers"));
