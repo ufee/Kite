@@ -1,5 +1,14 @@
 # Changelog
 
+## v26.12.8
+
+Connect the agent you use.
+
+- **Settings → AI agents** asks which agent you connect: Claude Code, Codex, Cursor, Gemini CLI, VS Code (Copilot) or another one, and shows its own lines to copy.
+- `kite-cli skill --install agents` puts the skill into `~/.agents/skills`, read by Codex, Cursor, Gemini CLI and OpenCode; `--install claude` (the default) is for Claude Code.
+- Fixed: the skill called `kite-cli` by name, which is not on PATH. It now names the full path.
+- The switch reads **Allow AI agents to connect**.
+
 ## v26.12.7
 
 AI agents on your servers without your keys, Kite at startup.
