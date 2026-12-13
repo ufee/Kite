@@ -28,8 +28,9 @@ Usage:
                            add servers (Kite's import JSON, from the file or stdin);
                            Kite shows them to the person before saving
   kite-cli mcp             MCP server over stdio
-  kite-cli skill [--install]
-                           print the agent skill, or install it for Claude Code
+  kite-cli skill [--install [claude|agents]]
+                           print the agent skill, or install it: claude (default) for
+                           Claude Code, agents for ~/.agents/skills (Codex, Cursor, Gemini CLI)
   kite-cli --version
 
 Global: --agent <name> says who is asking (default: $KITE_AGENT, else \"agent\").
@@ -62,7 +63,7 @@ fn main() -> ExitCode {
         "add" => add(&agent, args),
         // Over MCP the client names itself in initialize, unless --agent says otherwise.
         "mcp" => mcp::serve(named),
-        "skill" => skill(args.iter().any(|a| a == "--install")),
+        "skill" => skill(&args),
         "--version" | "-V" => {
             println!("kite-cli {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
@@ -292,17 +293,59 @@ fn add(agent: &str, mut args: Vec<String>) -> ExitCode {
     }
 }
 
-fn skill(install: bool) -> ExitCode {
-    if !install {
-        print!("{SKILL}");
-        return ExitCode::SUCCESS;
+/// The skill with this very `kite-cli` written out: the installer does not put it on PATH, so a
+/// bare `kite-cli` would not be found. Forward slashes and no quotes when the path has no
+/// blanks, so the same line runs in bash, zsh and PowerShell.
+fn skill_text(exe: Option<&std::path::Path>) -> String {
+    let Some(exe) = exe else { return SKILL.to_owned() };
+    let path = exe.to_string_lossy().replace('\\', "/");
+    let cmd = if path.contains(char::is_whitespace) { format!("\"{path}\"") } else { path.clone() };
+    let mut out = String::with_capacity(SKILL.len() + 512);
+    let mut code = false;
+    for line in SKILL.split_inclusive('\n') {
+        if line.starts_with("```") {
+            code = !code;
+        }
+        if code {
+            out.push_str(&line.replace("kite-cli ", &format!("{cmd} ")));
+        } else {
+            out.push_str(line);
+        }
+        if line.starts_with("# ") {
+            let ps = if cmd != path { " In PowerShell put `&` before the quoted path." } else { "" };
+            out.push_str(&format!("\n`kite-cli` here is `{path}`: it is not on PATH, call it by this full path.{ps}\n"));
+        }
     }
+    out
+}
+
+/// Where `skill --install` puts the skill: Claude Code reads its own folder, the other agents
+/// (Codex, Cursor, Gemini CLI, OpenCode) share `~/.agents/skills`.
+fn skill_dir(target: &str) -> Option<&'static [&'static str]> {
+    match target {
+        "claude" => Some(&[".claude", "skills", "kite"]),
+        "agents" => Some(&[".agents", "skills", "kite"]),
+        _ => None,
+    }
+}
+
+fn skill(args: &[String]) -> ExitCode {
+    let text = skill_text(std::env::current_exe().ok().as_deref());
+    let Some(at) = args.iter().position(|a| a == "--install") else {
+        print!("{text}");
+        return ExitCode::SUCCESS;
+    };
+    let target = args.get(at + 1).map_or("claude", String::as_str);
+    let Some(parts) = skill_dir(target) else {
+        eprintln!("kite-cli: skill --install takes claude or agents, not {target}");
+        return ExitCode::from(code::USAGE);
+    };
     let Some(home) = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }) else {
         eprintln!("kite-cli: no home folder");
         return ExitCode::from(code::FAILED);
     };
-    let dir = std::path::PathBuf::from(home).join(".claude").join("skills").join("kite");
-    match std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join("SKILL.md"), SKILL)) {
+    let dir = parts.iter().fold(std::path::PathBuf::from(home), |p, s| p.join(s));
+    match std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join("SKILL.md"), &text)) {
         Ok(()) => {
             println!("installed: {}", dir.join("SKILL.md").display());
             ExitCode::SUCCESS
@@ -324,6 +367,29 @@ mod tests {
         assert_eq!(take_opt(&mut a, "--user").as_deref(), Some("root"));
         assert_eq!(a, ["web1", "--", "ls", "--user"]);
         assert_eq!(take_opt(&mut a, "--user"), None);
+    }
+
+    #[test]
+    fn skill_installs_for_claude_or_shared_agents() {
+        assert_eq!(skill_dir("claude"), Some(&[".claude", "skills", "kite"][..]));
+        assert_eq!(skill_dir("agents"), Some(&[".agents", "skills", "kite"][..]));
+        assert_eq!(skill_dir("cursor"), None);
+    }
+
+    #[test]
+    fn skill_names_the_full_path() {
+        let s = skill_text(Some(std::path::Path::new(r"C:\Users\me\AppData\Local\Kite\kite-cli.exe")));
+        assert!(s.contains("`kite-cli` here is `C:/Users/me/AppData/Local/Kite/kite-cli.exe`"));
+        assert!(s.contains("\nC:/Users/me/AppData/Local/Kite/kite-cli.exe servers"));
+        assert!(s.contains("| C:/Users/me/AppData/Local/Kite/kite-cli.exe run <server> --stdin"));
+        let code = s.split("```").nth(1).unwrap();
+        assert!(!code.contains("\nkite-cli "), "every command uses the path");
+        // A Windows checkout may turn the file's line ends into CRLF.
+        assert_eq!(s.lines().take(2).collect::<Vec<_>>(), ["---", "name: kite"], "the front matter stays first");
+
+        let s = skill_text(Some(std::path::Path::new("/home/a b/kite/kite-cli")));
+        assert!(s.contains("\n\"/home/a b/kite/kite-cli\" servers"));
+        assert_eq!(skill_text(None), SKILL);
     }
 
     #[test]

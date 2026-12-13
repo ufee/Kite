@@ -15,7 +15,7 @@ The feature is **off by default**. Kite must be running: `kite-cli` talks to it 
 
 **Settings → AI agents**:
 
-- **Let AI agents reach the servers** turns the gateway on. Off, `kite-cli` gets nothing and every running agent command stops.
+- **Allow AI agents to connect** turns the gateway on. Off, `kite-cli` gets nothing and every running agent command stops.
 - **Ask to confirm**, on by default. Off, the groups set to Ask behave as No questions groups: the agent runs commands and adds servers without the dialog.
 - **A mode for each group.** Every group starts Hidden: an agent sees nothing until you open groups one by one.
 
@@ -36,24 +36,18 @@ The CLI from your own terminal follows the same modes: one set of rules, no back
 
 ## Connecting an agent
 
-`kite-cli` ships next to Kite: `kite-cli.exe` beside `Kite.exe` in the installed and the portable copy, `Kite.app/Contents/MacOS/kite-cli` on macOS, `kite-cli` beside `kite` in the Linux tar.gz. The AppImage has no `kite-cli`: take it from the tar.gz of the same version. With `kite-cli` in place, Settings → AI agents shows the commands below with its full path and a copy button.
+`kite-cli` ships next to Kite: `kite-cli.exe` beside `Kite.exe` in the installed and the portable copy, `Kite.app/Contents/MacOS/kite-cli` on macOS, `kite-cli` beside `kite` in the Linux tar.gz. The AppImage has no `kite-cli`: take it from the tar.gz of the same version. With `kite-cli` in place, Settings → AI agents shows the commands for the agent you pick, with its full path and a copy button.
 
-**Claude Code**, either way or both:
+Pick your agent there and copy its lines. One way is enough, MCP or the skill; the skill takes less of the agent's context. The skill names this `kite-cli` by its full path, since Kite does not put it on PATH.
 
-```sh
-claude mcp add kite -- "<path>/kite-cli" mcp     # MCP tools
-"<path>/kite-cli" skill --install               # the skill: ~/.claude/skills/kite/SKILL.md
-```
-
-**Codex**, in `~/.codex/config.toml`:
-
-```toml
-[mcp_servers.kite]
-command = "<path>/kite-cli"
-args = ["mcp"]
-```
-
-**Cursor**, in `~/.cursor/mcp.json` (or `.cursor/mcp.json` of a project):
+| Agent | MCP | Skill |
+|---|---|---|
+| Claude Code | `claude mcp add -s user kite -- "<path>/kite-cli" mcp` | `"<path>/kite-cli" skill --install claude` → `~/.claude/skills/kite` |
+| Codex | `codex mcp add kite -- "<path>/kite-cli" mcp` | `"<path>/kite-cli" skill --install agents` → `~/.agents/skills/kite` |
+| Gemini CLI | `gemini mcp add -s user kite "<path>/kite-cli" mcp` | `--install agents` |
+| Cursor | the entry below in `~/.cursor/mcp.json` | `--install agents` |
+| VS Code (Copilot) | `{ "servers": { "kite": { "type": "stdio", "command": "<path>/kite-cli", "args": ["mcp"] } } }` in the user MCP settings (**MCP: Open User Configuration**) | |
+| Another agent with MCP | the entry below in its settings | `--install agents`, if it reads `~/.agents/skills` (OpenCode does) |
 
 ```json
 { "mcpServers": { "kite": { "command": "<path>/kite-cli", "args": ["mcp"] } } }
@@ -72,7 +66,7 @@ A portable Kite and an installed one keep apart: `kite-cli` talks to the Kite wh
 | `kite-cli run <server> [--user u] [--timeout s] [--stdin] -- <command…>` | `kite_run` | One command over SSH |
 | `kite-cli add --group <name> [--file path]` | `kite_add_servers` | Adds **new** servers in the [`servers.json`](servers-json.md) format; in the asking modes Kite shows them to you before saving |
 | `kite-cli mcp` | | stdio MCP server |
-| `kite-cli skill [--install]` | | Prints the skill, or installs it for Claude Code |
+| `kite-cli skill [--install [claude\|agents]]` | | Prints the skill, or installs it: `claude` (the default) for Claude Code, `agents` into `~/.agents/skills` for Codex, Cursor, Gemini CLI. The skill calls `kite-cli` by its full path: Kite does not put it on PATH |
 
 - `--user` takes only a user listed for that server; without it, the default user.
 - `--stdin` (MCP: `stdin`) sends up to 64 KB of text to the command: a script for `bash -s`, a config for `tee`. It saves the agent from shell quoting and is shown in the dialog with the command. The command itself is capped at 16 KB.
