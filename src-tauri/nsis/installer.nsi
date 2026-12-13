@@ -746,6 +746,15 @@ Section Install
     File /a "/oname={{this.[1]}}" "{{no-escape @key}}"
   {{/each}}
 
+  ; Kite: kite-cli may be running for an AI agent (its MCP server lives as long as the agent's session).
+  ; A running exe cannot be overwritten but can be renamed: the old copy steps aside and keeps serving
+  ; the agent, and goes at the next install or reboot; nobody is asked to close anything.
+  Delete "$INSTDIR\kite-cli.exe.old"
+  ${If} ${FileExists} "$INSTDIR\kite-cli.exe"
+    Rename "$INSTDIR\kite-cli.exe" "$INSTDIR\kite-cli.exe.old"
+    Delete /REBOOTOK "$INSTDIR\kite-cli.exe.old"
+  ${EndIf}
+
   ; Copy external binaries
   {{#each binaries}}
     File /a "/oname={{this}}" "{{no-escape @key}}"
@@ -885,6 +894,9 @@ Section Uninstall
   {{#each binaries}}
     Delete "$INSTDIR\\{{this}}"
   {{/each}}
+  ; Kite: a kite-cli still serving an agent goes at reboot (see the install section).
+  Delete /REBOOTOK "$INSTDIR\kite-cli.exe"
+  Delete /REBOOTOK "$INSTDIR\kite-cli.exe.old"
 
   ; Delete app associations
   {{#each file_associations as |association| ~}}

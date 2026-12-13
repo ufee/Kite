@@ -7,6 +7,7 @@ import { logPush, logUpdate, log } from './log';
 import { initServers, loadServers, sessions } from './servers';
 import { initPanes, panes, setSource } from './panes';
 import { initQueue } from './queue';
+import { initAi } from './ai';
 import { initTerms, prewarmLocal } from './terms';
 import { restoreLog, restoreSession, startPersist, type SessionFile } from './persist';
 
@@ -53,6 +54,7 @@ export async function initApp(session: SessionFile | null) {
   backend.onLogUpdate(logUpdate);
   initServers();
   initHostkeys();
+  initAi();
   initPanes();
   syncSettings();
   await loadServers();

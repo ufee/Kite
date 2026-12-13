@@ -16,6 +16,7 @@ Open with **Ctrl ,** or the gear in the title bar.
 | Connections | Check host keys | On. Off means a spoofed server goes unnoticed |
 | | Copy directly between servers | Off. See [direct copy](user-guide.md#direct-copy-between-servers) |
 | Servers | Import and export | |
+| AI agents | Let AI agents reach the servers, confirm commands, a mode for each group. See [AI agents](ai-agents.md) | Off; confirm on; every group hidden |
 | Transfers | At once (1–5) | 3 |
 | | If the name is taken: ask, replace, keep both, skip | Ask |
 | | Keep file dates when copying | On |
@@ -55,6 +56,7 @@ Files in the data folder:
 - `session.json`: open panes, folders and terminals
 - `transfers.json`: the transfer queue
 - `terms/`: terminal history, only with **Save terminal history** on
+- `agent.json`: what AI agents may do; `agent-log.jsonl`: their calls, commands in plain text (see [AI agents](ai-agents.md))
 
 Every write is atomic. A file that no longer parses is renamed aside (`settings.json` → `settings.bad`) and Kite starts without it.
 

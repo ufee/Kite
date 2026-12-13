@@ -1,0 +1,518 @@
+//! AI agents: a local gateway that `kite-cli` (CLI and MCP) talks to. Design in `docs/ai-agents.md`.
+//!
+//! The gateway lists servers and groups without secrets, runs a command on a server over the
+//! session Kite already has (keys, passwords and the agent never leave Kite), and hands servers
+//! to the import dialog. What an agent may do is set per group; a command in an "ask" group waits
+//! for the person in a dialog. The channel is private to the user: see `listen`.
+
+mod exec;
+mod journal;
+mod listen;
+
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::PathBuf,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+use kite_agent_proto::{ClientKind, ErrorCode, Event, GroupInfo, Mode, ServerInfo};
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Emitter};
+use tokio::sync::{Semaphore, oneshot, watch};
+
+use crate::{
+    log::Log,
+    ssh::Ssh,
+    store::{Server, ServerConfig, Store, import},
+};
+
+/// Commands running at once, over all servers.
+const COMMANDS: usize = 4;
+/// Commands running at once on one session.
+const PER_SESSION: usize = 2;
+/// How long a request may wait for the person; the dialog itself gives up after 2 minutes shown.
+const ASK_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+/// "Allow for 30 minutes".
+const GRANT: Duration = Duration::from_secs(30 * 60);
+const POLICY_FILE: &str = "agent.json";
+
+/// What agents may do, per group. Groups not listed are hidden; so is everything while off.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Policy {
+    pub enabled: bool,
+    /// Off: the asking groups run commands without the dialog, as trusted ones do.
+    pub confirm: bool,
+    pub groups: BTreeMap<String, Mode>,
+}
+
+impl Default for Policy {
+    fn default() -> Self {
+        Self { enabled: false, confirm: true, groups: BTreeMap::new() }
+    }
+}
+
+impl Policy {
+    pub fn mode(&self, group: &str) -> Mode {
+        if !self.enabled {
+            return Mode::Hidden;
+        }
+        match self.groups.get(group).copied().unwrap_or_default() {
+            Mode::Ask | Mode::Ask30 if !self.confirm => Mode::Trusted,
+            m => m,
+        }
+    }
+}
+
+/// Who is at the other end of a connection: what it calls itself and the program that opened it.
+#[derive(Clone, Debug)]
+pub struct Peer {
+    pub agent: String,
+    pub client: ClientKind,
+    pub exe: Option<String>,
+}
+
+/// A request waiting for the person, as the dialog shows it.
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct AskView {
+    pub id: u64,
+    /// `run` or `add`.
+    pub kind: &'static str,
+    pub agent: String,
+    pub client: ClientKind,
+    pub exe: Option<String>,
+    pub server: String,
+    pub group: String,
+    pub host: String,
+    pub port: u16,
+    pub user: String,
+    pub command: String,
+    /// Bytes of stdin text the command gets.
+    pub stdin: usize,
+    /// The group allows "for 30 minutes".
+    pub allow30: bool,
+    /// `add` without a question: the window saves the servers by itself and answers.
+    pub auto: bool,
+    /// `add`: the servers, already checked.
+    pub servers: Vec<import::Parsed>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", tag = "answer")]
+pub enum Answer {
+    Run,
+    Allow30,
+    Deny,
+    /// `add`: what the import dialog saved.
+    Added { codes: Vec<String> },
+}
+
+/// A command running for an agent: the status bar shows these, "Stop all" stops them.
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Running {
+    pub id: u64,
+    pub agent: String,
+    pub server: String,
+    pub user: String,
+    pub command: String,
+    /// Unix time in ms.
+    pub since: u64,
+}
+
+struct Open {
+    view: AskView,
+    tx: oneshot::Sender<Answer>,
+}
+
+pub struct Agent {
+    app: AppHandle,
+    ssh: Arc<Ssh>,
+    store: Arc<Store>,
+    log: Arc<Log>,
+    dir: PathBuf,
+    policy: Mutex<Policy>,
+    /// "Allow for 30 minutes": server id and user, until.
+    grants: Mutex<HashMap<(String, String), Instant>>,
+    asks: Mutex<HashMap<u64, Open>>,
+    running: Mutex<HashMap<u64, (Running, watch::Sender<bool>)>>,
+    per_session: Mutex<HashMap<(String, String), usize>>,
+    commands: Arc<Semaphore>,
+    next: AtomicU64,
+    listener: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
+    journal: journal::Journal,
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Resolves once the flag turns true (or its sender is gone). Holds no borrow of the value
+/// across an await, so the future stays `Send`.
+async fn fired(rx: &mut watch::Receiver<bool>) {
+    let _ = rx.wait_for(|c| *c).await;
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+/// A refusal on its way to the client.
+pub(super) struct Refusal(pub ErrorCode, pub String);
+
+impl Refusal {
+    fn new(code: ErrorCode, message: impl Into<String>) -> Self {
+        Self(code, message.into())
+    }
+
+    fn event(self) -> Event {
+        Event::error(self.0, self.1)
+    }
+}
+
+impl Agent {
+    pub fn new(app: AppHandle, ssh: Arc<Ssh>, store: Arc<Store>, log: Arc<Log>, dir: PathBuf) -> Arc<Self> {
+        let policy = std::fs::read(dir.join(POLICY_FILE)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let me = Arc::new(Self {
+            app,
+            ssh,
+            store,
+            log,
+            journal: journal::Journal::new(dir.clone()),
+            dir,
+            policy: Mutex::new(policy),
+            grants: Mutex::default(),
+            asks: Mutex::default(),
+            running: Mutex::default(),
+            per_session: Mutex::default(),
+            commands: Arc::new(Semaphore::new(COMMANDS)),
+            next: AtomicU64::new(0),
+            listener: Mutex::new(None),
+        });
+        if lock(&me.policy).enabled {
+            me.start();
+        }
+        me
+    }
+
+    fn id(&self) -> u64 {
+        self.next.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    fn start(self: &Arc<Self>) {
+        let mut l = lock(&self.listener);
+        if l.is_none() {
+            let me = self.clone();
+            *l = Some(tauri::async_runtime::spawn(async move { listen::serve(me).await }));
+        }
+    }
+
+    fn stop(&self) {
+        if let Some(h) = lock(&self.listener).take() {
+            h.abort();
+        }
+    }
+
+    /* ----- what the settings see ----- */
+
+    pub fn policy(&self) -> Policy {
+        lock(&self.policy).clone()
+    }
+
+    /// Saves the policy and applies it now. Any change drops the 30-minute permissions; turning
+    /// agents off also withdraws the dialogs and stops what runs.
+    pub fn set_policy(self: &Arc<Self>, p: Policy) -> std::io::Result<()> {
+        crate::store::write_atomic(&self.dir.join(POLICY_FILE), &serde_json::to_vec_pretty(&p)?)?;
+        let on = p.enabled;
+        *lock(&self.policy) = p;
+        lock(&self.grants).clear();
+        if on {
+            self.start();
+        } else {
+            self.stop();
+            let gone: Vec<u64> = lock(&self.asks).drain().map(|(id, _)| id).collect();
+            if !gone.is_empty() {
+                let _ = self.app.emit("agent://gone", &gone);
+            }
+            self.stop_all();
+        }
+        Ok(())
+    }
+
+    /* ----- dialogs ----- */
+
+    /// Open requests, for a window that was reloaded or just shown from the tray.
+    pub fn pending(&self) -> Vec<AskView> {
+        let mut v: Vec<AskView> = lock(&self.asks).values().map(|o| o.view.clone()).collect();
+        v.sort_by_key(|a| a.id);
+        v
+    }
+
+    pub fn answer(&self, id: u64, a: Answer) {
+        if let Some(o) = lock(&self.asks).remove(&id) {
+            let _ = o.tx.send(a);
+        }
+    }
+
+    /// Waits for the person; `None` when the client went away or nobody answered in time.
+    async fn ask(&self, mut view: AskView, cancel: &mut watch::Receiver<bool>) -> Result<Answer, Refusal> {
+        view.id = self.id();
+        let id = view.id;
+        let (tx, rx) = oneshot::channel();
+        lock(&self.asks).insert(id, Open { view: view.clone(), tx });
+        let _ = self.app.emit("agent://ask", &view);
+        if !view.auto {
+            crate::show_main(&self.app);
+        }
+        let res = tokio::select! {
+            a = rx => a.map_err(|_| Refusal::new(ErrorCode::Cancelled, "the request was withdrawn")),
+            _ = fired(cancel) => Err(Refusal::new(ErrorCode::Cancelled, "cancelled")),
+            _ = tokio::time::sleep(ASK_TIMEOUT) => Err(Refusal::new(ErrorCode::NoAnswer, "no answer in Kite")),
+        };
+        if lock(&self.asks).remove(&id).is_some() {
+            let _ = self.app.emit("agent://gone", [id]);
+        }
+        res
+    }
+
+    /* ----- running commands ----- */
+
+    pub fn running(&self) -> Vec<Running> {
+        let mut v: Vec<Running> = lock(&self.running).values().map(|(r, _)| r.clone()).collect();
+        v.sort_by_key(|r| r.id);
+        v
+    }
+
+    fn emit_running(&self) {
+        let _ = self.app.emit("agent://running", self.running());
+    }
+
+    pub fn stop_all(&self) {
+        for (_, stop) in lock(&self.running).values() {
+            let _ = stop.send(true);
+        }
+    }
+
+    /* ----- calls ----- */
+
+    fn config(&self) -> ServerConfig {
+        self.store.load_servers().unwrap_or_default()
+    }
+
+    /// Group names in sidebar order, then any a server names that the order lacks.
+    fn group_names(cfg: &ServerConfig) -> Vec<String> {
+        let mut names = cfg.groups.clone();
+        for s in &cfg.servers {
+            if !names.contains(&s.group) {
+                names.push(s.group.clone());
+            }
+        }
+        names
+    }
+
+    pub(super) fn servers(&self) -> Vec<ServerInfo> {
+        let cfg = self.config();
+        let p = self.policy();
+        let order = Self::group_names(&cfg);
+        let mut list: Vec<ServerInfo> = cfg
+            .servers
+            .iter()
+            .filter(|s| p.mode(&s.group).visible())
+            .map(|s| ServerInfo {
+                code: s.code.clone(),
+                group: s.group.clone(),
+                description: s.description.clone(),
+                host: s.host.trim().to_owned(),
+                port: s.port,
+                users: users_of(s),
+                default_user: s.default_user.clone(),
+                mode: p.mode(&s.group),
+            })
+            .collect();
+        list.sort_by_key(|s| order.iter().position(|g| *g == s.group));
+        list
+    }
+
+    pub(super) fn groups(&self) -> Vec<GroupInfo> {
+        let cfg = self.config();
+        let p = self.policy();
+        Self::group_names(&cfg)
+            .into_iter()
+            .filter(|g| p.mode(g).visible())
+            .map(|g| GroupInfo { servers: cfg.servers.iter().filter(|s| s.group == g).count(), mode: p.mode(&g), name: g })
+            .collect()
+    }
+
+    /// The server an agent named, if it may see it.
+    fn find(&self, code: &str) -> Result<(Server, Mode), Refusal> {
+        let cfg = self.config();
+        let p = self.policy();
+        cfg.servers
+            .into_iter()
+            .find(|s| s.code == code)
+            .map(|s| {
+                let m = p.mode(&s.group);
+                (s, m)
+            })
+            .filter(|(_, m)| m.visible())
+            .ok_or_else(|| Refusal::new(ErrorCode::NotFound, format!("no server {code}")))
+    }
+
+    fn granted(&self, server: &str, user: &str) -> bool {
+        let mut g = lock(&self.grants);
+        let key = (server.to_owned(), user.to_owned());
+        match g.get(&key) {
+            Some(until) if *until > Instant::now() => true,
+            Some(_) => {
+                g.remove(&key);
+                false
+            }
+            None => false,
+        }
+    }
+
+    /// Servers for the import dialog: all new, into a group the agent may see.
+    pub(super) async fn add(&self, peer: &Peer, json: &str, group: &str, cancel: &mut watch::Receiver<bool>) -> Result<Vec<String>, Refusal> {
+        let mut parsed = import::parse(json).map_err(|e| {
+            let code = serde_json::to_value(&e).ok().and_then(|v| v["code"].as_str().map(str::to_owned)).unwrap_or_default();
+            Refusal::new(ErrorCode::Import, code)
+        })?;
+        if parsed.is_empty() {
+            return Err(Refusal::new(ErrorCode::BadRequest, "no servers in the text"));
+        }
+        let cfg = self.config();
+        let mode = self.policy().mode(group);
+        if !Self::group_names(&cfg).iter().any(|g| g == group) || !mode.visible() {
+            return Err(Refusal::new(ErrorCode::BadGroup, format!("no group {group}")));
+        }
+        if let Some(p) = parsed.iter().find(|p| cfg.servers.iter().any(|s| s.code.eq_ignore_ascii_case(&p.code))) {
+            return Err(Refusal::new(ErrorCode::Exists, format!("server {} is already in Kite", p.code)));
+        }
+        for p in &mut parsed {
+            p.group = group.to_owned();
+        }
+        let codes: Vec<String> = parsed.iter().map(|p| p.code.clone()).collect();
+        let view = AskView {
+            id: 0,
+            kind: "add",
+            agent: peer.agent.clone(),
+            client: peer.client,
+            exe: peer.exe.clone(),
+            server: codes.join(", "),
+            group: group.to_owned(),
+            host: String::new(),
+            port: 0,
+            user: String::new(),
+            command: String::new(),
+            stdin: 0,
+            allow30: false,
+            // Trusted, or asking with confirmations off (mode() already maps that to Trusted).
+            auto: mode == Mode::Trusted,
+            servers: parsed,
+        };
+        let answer = self.ask(view, cancel).await;
+        let res = match answer {
+            Ok(Answer::Added { codes: saved }) => {
+                let saved: Vec<String> = saved.into_iter().filter(|c| codes.contains(c)).collect();
+                if saved.is_empty() { Err(Refusal::new(ErrorCode::Denied, "nothing was added")) } else { Ok(saved) }
+            }
+            Ok(_) => Err(Refusal::new(ErrorCode::Denied, "declined in Kite")),
+            Err(r) => Err(r),
+        };
+        let decision = match &res {
+            Ok(_) => "added",
+            Err(r) => code_name(r.0),
+        };
+        self.journal.write(journal::Entry { agent: &peer.agent, op: "add", server: &codes.join(","), group, decision, ..Default::default() });
+        res
+    }
+}
+
+/// Users of a server: the default first, then the others it lists.
+fn users_of(s: &Server) -> Vec<String> {
+    let mut v = Vec::new();
+    if !s.default_user.is_empty() {
+        v.push(s.default_user.clone());
+    }
+    for u in &s.users {
+        if !u.name.is_empty() && !v.contains(&u.name) {
+            v.push(u.name.clone());
+        }
+    }
+    v
+}
+
+fn code_name(c: ErrorCode) -> &'static str {
+    match c {
+        ErrorCode::Denied => "denied",
+        ErrorCode::NoAnswer => "no_answer",
+        ErrorCode::Cancelled => "cancelled",
+        ErrorCode::NotFound => "not_found",
+        ErrorCode::ListOnly => "list_only",
+        ErrorCode::HostCheckOff => "host_check_off",
+        ErrorCode::HostkeyChanged => "hostkey_changed",
+        ErrorCode::AddressChanged => "address_changed",
+        ErrorCode::Busy => "busy",
+        ErrorCode::BadUser => "bad_user",
+        ErrorCode::BadGroup => "bad_group",
+        ErrorCode::Exists => "exists",
+        ErrorCode::Import => "import",
+        ErrorCode::Connect => "connect",
+        ErrorCode::Exec => "exec",
+        ErrorCode::TooLarge => "too_large",
+        ErrorCode::BadRequest => "bad_request",
+        ErrorCode::Proto => "proto",
+        ErrorCode::Internal => "internal",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn policy_hides_unknown_groups_and_everything_when_off() {
+        let mut p = Policy { enabled: true, confirm: true, groups: BTreeMap::from([("Web".into(), Mode::Ask)]) };
+        assert_eq!(p.mode("Web"), Mode::Ask);
+        assert_eq!(p.mode("DB"), Mode::Hidden);
+        p.enabled = false;
+        assert_eq!(p.mode("Web"), Mode::Hidden);
+        let back: Policy = serde_json::from_str(r#"{"enabled":true,"groups":{"Web":"trusted"},"extra":1}"#).unwrap();
+        assert_eq!(back.mode("Web"), Mode::Trusted);
+        assert!(back.confirm, "an older file keeps the dialog");
+    }
+
+    #[test]
+    fn confirm_off_trusts_the_asking_groups_only() {
+        let groups = BTreeMap::from([("A".into(), Mode::Ask), ("B".into(), Mode::Ask30), ("L".into(), Mode::List), ("H".into(), Mode::Hidden)]);
+        let p = Policy { enabled: true, confirm: false, groups };
+        assert_eq!(p.mode("A"), Mode::Trusted);
+        assert_eq!(p.mode("B"), Mode::Trusted);
+        assert_eq!(p.mode("L"), Mode::List);
+        assert_eq!(p.mode("H"), Mode::Hidden);
+        assert_eq!(p.mode("other"), Mode::Hidden);
+    }
+
+    #[test]
+    fn answers_parse_from_the_ui() {
+        let a: Answer = serde_json::from_str(r#"{"answer":"allow30"}"#).unwrap();
+        assert_eq!(a, Answer::Allow30);
+        let a: Answer = serde_json::from_str(r#"{"answer":"added","codes":["web1"]}"#).unwrap();
+        assert_eq!(a, Answer::Added { codes: vec!["web1".into()] });
+    }
+
+    #[test]
+    fn users_start_with_the_default() {
+        let mut s = Server { default_user: "deploy".into(), ..Default::default() };
+        s.users = vec![
+            crate::store::ServerUser { name: "root".into(), key: "auto".into() },
+            crate::store::ServerUser { name: "deploy".into(), key: "auto".into() },
+        ];
+        assert_eq!(users_of(&s), ["deploy", "root"]);
+    }
+}

@@ -1,5 +1,6 @@
 //! Commands the UI calls. Thin: they move the work off the async runtime and map errors to text.
 
+pub mod agent;
 pub mod edit;
 pub mod fs;
 pub mod ssh;

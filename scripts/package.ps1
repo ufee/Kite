@@ -1,8 +1,8 @@
 # Packs a release build into the files that go to GitHub Releases:
 #   Kite-v<version>-setup.exe     NSIS installer built by `tauri build`
-#   Kite-v<version>-portable.zip  Kite\Kite.exe with data\.kite-portable, which turns portable mode on
+#   Kite-v<version>-portable.zip  Kite\Kite.exe and kite-cli.exe with data\.kite-portable, which turns portable mode on
 #   SHA256SUMS.txt
-# Usage: scripts/package.ps1 [-Out release]   (run from the repository root after `npx tauri build`)
+# Usage: scripts/package.ps1 [-Out release]   (run from the repository root after scripts/kite-cli.sh and `npx tauri build`)
 param([string]$Out = 'release')
 
 $ErrorActionPreference = 'Stop'
@@ -24,6 +24,8 @@ New-Item -ItemType Directory (Join-Path $app 'data') -Force | Out-Null
 # The marker, not the folder, turns portable mode on (src-tauri/src/portable.rs).
 New-Item -ItemType File (Join-Path $app 'data\.kite-portable') | Out-Null
 Copy-Item (Join-Path $target 'kite.exe') (Join-Path $app 'Kite.exe')
+# The AI agents' client finds the portable data folder next to it (scripts/kite-cli.sh builds it).
+Copy-Item (Join-Path $target 'kite-cli.exe') (Join-Path $app 'kite-cli.exe')
 Copy-Item (Join-Path $root 'LICENSE') (Join-Path $app 'LICENSE.txt')
 Copy-Item (Join-Path $root 'THIRD_PARTY_LICENSES.txt') (Join-Path $app 'THIRD_PARTY_LICENSES.txt')
 $zip = Join-Path $dest "Kite-v$version-portable.zip"

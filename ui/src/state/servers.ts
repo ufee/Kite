@@ -145,7 +145,22 @@ export function renameGroup(from: string, to: string) {
   for (const s of servers) if (s.group === from) s.group = to;
   if (ui.closed[from] !== undefined) { if (!merge) ui.closed[to] = ui.closed[from]; delete ui.closed[from]; }
   saveServers().catch(() => toast('Не удалось сохранить список серверов', 'bad'));
+  void moveAiMode(from, merge ? null : to);
   toast(tr(merge ? 'Группа «{a}» объединена с «{b}»' : 'Группа «{a}» переименована в «{b}»', { a: from, b: to }), 'ok');
+}
+
+/** The agents' mode follows a renamed group; merged into another one, the group takes that one's mode. */
+export async function moveAiMode(from: string, to: string | null) {
+  try {
+    const p = await backend.aiPolicyGet();
+    const mode = p.groups[from];
+    if (!mode) return;
+    delete p.groups[from];
+    if (to !== null) p.groups[to] = mode;
+    await backend.aiPolicySet(p);
+  } catch {
+    toast('Не удалось сохранить настройки агентов', 'bad');
+  }
 }
 
 export const sideGroups = computed(() => {

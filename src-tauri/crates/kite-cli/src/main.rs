@@ -1,0 +1,345 @@
+//! kite-cli: Kite for AI agents. Lists servers, runs commands on them and adds new ones through
+//! the Kite that runs on this computer; keys and passwords never leave Kite. `kite-cli mcp` is the
+//! same over MCP (stdio). Design and safety rules: docs/ai-agents.md.
+
+mod conn;
+mod mcp;
+
+use std::io::{Read, Write};
+use std::process::ExitCode;
+
+use kite_agent_proto::{self as proto, ClientKind, ErrorCode, Event, GroupInfo, Request, ServerInfo, Stream};
+
+use conn::{Conn, Fail};
+
+const SKILL: &str = include_str!("skill.md");
+
+const HELP: &str = "\
+kite-cli — Kite for AI agents: servers and commands through the running Kite.
+
+Usage:
+  kite-cli servers [--json]                 servers agents may see, with their groups
+  kite-cli groups [--json]                  groups agents may see
+  kite-cli run <server> [options] -- <command…>
+      --user <name>        one of the server's users (default: its default user)
+      --timeout <seconds>  1–600, default 60
+      --stdin              pass this program's stdin to the command (up to 64 KiB of text)
+  kite-cli add --group <name> [--file <path>]
+                           add servers (Kite's import JSON, from the file or stdin);
+                           Kite shows them to the person before saving
+  kite-cli mcp             MCP server over stdio
+  kite-cli skill [--install]
+                           print the agent skill, or install it for Claude Code
+  kite-cli --version
+
+Global: --agent <name> says who is asking (default: $KITE_AGENT, else \"agent\").
+
+Exit codes: run returns the command's own code (124 timeout, 130 stopped);
+2 usage, 3 Kite not running, 4 refused or declined, 5 connect or channel error.";
+
+/// Exit codes of our own, apart from a command's.
+mod code {
+    pub const USAGE: u8 = 2;
+    pub const NOT_RUNNING: u8 = 3;
+    pub const REFUSED: u8 = 4;
+    pub const FAILED: u8 = 5;
+    pub const TIMEOUT: u8 = 124;
+    pub const STOPPED: u8 = 130;
+}
+
+fn main() -> ExitCode {
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let named = take_opt(&mut args, "--agent").or_else(|| std::env::var("KITE_AGENT").ok()).filter(|a| !a.trim().is_empty());
+    let agent = named.clone().unwrap_or_else(|| "agent".to_owned());
+    let Some(cmd) = (!args.is_empty()).then(|| args.remove(0)) else {
+        println!("{HELP}");
+        return ExitCode::from(code::USAGE);
+    };
+    match cmd.as_str() {
+        "servers" => list(&agent, args.iter().any(|a| a == "--json"), false),
+        "groups" => list(&agent, args.iter().any(|a| a == "--json"), true),
+        "run" => run(&agent, args),
+        "add" => add(&agent, args),
+        // Over MCP the client names itself in initialize, unless --agent says otherwise.
+        "mcp" => mcp::serve(named),
+        "skill" => skill(args.iter().any(|a| a == "--install")),
+        "--version" | "-V" => {
+            println!("kite-cli {}", env!("CARGO_PKG_VERSION"));
+            ExitCode::SUCCESS
+        }
+        "help" | "--help" | "-h" => {
+            println!("{HELP}");
+            ExitCode::SUCCESS
+        }
+        other => usage(&format!("unknown command {other}")),
+    }
+}
+
+fn usage(msg: &str) -> ExitCode {
+    eprintln!("kite-cli: {msg}\nRun kite-cli --help for usage.");
+    ExitCode::from(code::USAGE)
+}
+
+/// Removes `--name value` from the arguments (only before a `--`), returning the value.
+fn take_opt(args: &mut Vec<String>, name: &str) -> Option<String> {
+    let end = args.iter().position(|a| a == "--").unwrap_or(args.len());
+    let at = args[..end].iter().position(|a| a == name)?;
+    if at + 1 >= end {
+        args.remove(at);
+        return None;
+    }
+    let v = args.remove(at + 1);
+    args.remove(at);
+    Some(v)
+}
+
+fn fail(e: &Fail) -> ExitCode {
+    eprintln!("kite-cli: {e}");
+    ExitCode::from(if matches!(e, Fail::NotRunning) { code::NOT_RUNNING } else { code::FAILED })
+}
+
+fn refused(code: ErrorCode, message: &str) -> ExitCode {
+    eprintln!("kite-cli: {}", conn::refusal(code, message));
+    let failed = matches!(code, ErrorCode::Connect | ErrorCode::Exec | ErrorCode::Internal | ErrorCode::Proto);
+    ExitCode::from(if failed { code::FAILED } else { code::REFUSED })
+}
+
+fn call(agent: &str, r: &Request) -> Result<Event, Fail> {
+    Conn::open(ClientKind::Cli, agent)?.call(r)
+}
+
+fn list(agent: &str, json: bool, groups: bool) -> ExitCode {
+    let req = if groups { Request::Groups } else { Request::Servers };
+    match call(agent, &req) {
+        Ok(Event::Servers { servers }) if json => print_json(&servers),
+        Ok(Event::Groups { groups }) if json => print_json(&groups),
+        Ok(Event::Servers { servers }) => {
+            print!("{}", servers_text(&servers));
+            ExitCode::SUCCESS
+        }
+        Ok(Event::Groups { groups }) => {
+            print!("{}", groups_text(&groups));
+            ExitCode::SUCCESS
+        }
+        Ok(Event::Error { code, message }) => refused(code, &message),
+        Ok(_) => fail(&Fail::Io(std::io::Error::other("unexpected answer"))),
+        Err(e) => fail(&e),
+    }
+}
+
+fn print_json(v: &impl serde::Serialize) -> ExitCode {
+    println!("{}", serde_json::to_string_pretty(v).unwrap_or_default());
+    ExitCode::SUCCESS
+}
+
+fn mode_name(m: proto::Mode) -> &'static str {
+    match m {
+        proto::Mode::Hidden => "hidden",
+        proto::Mode::List => "list only",
+        proto::Mode::Ask => "ask",
+        proto::Mode::Ask30 => "ask, 30 min",
+        proto::Mode::Trusted => "trusted",
+    }
+}
+
+pub fn servers_text(servers: &[ServerInfo]) -> String {
+    if servers.is_empty() {
+        return "No servers are shown to agents. Choose groups in Kite: Settings → AI agents.\n".to_owned();
+    }
+    let mut out = String::new();
+    let mut group: Option<&str> = None;
+    for s in servers {
+        if group != Some(&s.group) {
+            group = Some(&s.group);
+            out.push_str(&format!("[{}] {}\n", if s.group.is_empty() { "—" } else { &s.group }, mode_name(s.mode)));
+        }
+        let host = if s.host.contains(':') { format!("[{}]", s.host) } else { s.host.clone() };
+        out.push_str(&format!("  {}  {}@{}:{}  users: {}", s.code, s.default_user, host, s.port, s.users.join(", ")));
+        if !s.description.is_empty() {
+            out.push_str(&format!("  — {}", s.description));
+        }
+        out.push('\n');
+    }
+    out
+}
+
+pub fn groups_text(groups: &[GroupInfo]) -> String {
+    groups.iter().map(|g| format!("{}  {}  {} server{}\n", if g.name.is_empty() { "—" } else { &g.name }, mode_name(g.mode), g.servers, if g.servers == 1 { "" } else { "s" })).collect()
+}
+
+/// What came of a command.
+pub struct Done {
+    pub code: Option<u32>,
+    pub signal: Option<String>,
+    pub ms: u64,
+    pub timed_out: bool,
+    pub stopped: bool,
+    pub orphaned: bool,
+    pub skipped: [u64; 2],
+}
+
+/// Runs a command, handing output to `out` as it comes.
+pub fn run_call(conn: Conn, req: &Request, mut out: impl FnMut(Stream, &[u8])) -> Result<Result<Done, (ErrorCode, String)>, Fail> {
+    let mut conn = conn;
+    conn.send(req)?;
+    loop {
+        match conn.next()? {
+            Some(Event::Pending | Event::Started) => {}
+            Some(Event::Out { stream, data }) => out(stream, &proto::b64_decode(&data).unwrap_or_default()),
+            Some(Event::Exit { code, signal, ms, timed_out, stopped, orphaned, skipped }) => {
+                return Ok(Ok(Done { code, signal, ms, timed_out, stopped, orphaned, skipped }));
+            }
+            Some(Event::Error { code, message }) => return Ok(Err((code, message))),
+            Some(_) => {}
+            None => return Err(Fail::Io(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "Kite closed the call"))),
+        }
+    }
+}
+
+fn run(agent: &str, mut args: Vec<String>) -> ExitCode {
+    let user = take_opt(&mut args, "--user");
+    let timeout = match take_opt(&mut args, "--timeout").map(|t| t.parse::<u32>()) {
+        None => None,
+        Some(Ok(t)) if (1..=proto::MAX_TIMEOUT).contains(&t) => Some(t),
+        Some(_) => return usage("--timeout takes 1 to 600 seconds"),
+    };
+    let dashes = args.iter().position(|a| a == "--");
+    let with_stdin = args[..dashes.unwrap_or(args.len())].iter().any(|a| a == "--stdin");
+    let (head, command) = match dashes {
+        Some(at) => (args[..at].to_vec(), args[at + 1..].join(" ")),
+        None => (args.iter().take(1).cloned().collect(), args.iter().skip(1).filter(|a| *a != "--stdin").cloned().collect::<Vec<_>>().join(" ")),
+    };
+    let Some(server) = head.into_iter().find(|a| a != "--stdin") else { return usage("run needs a server") };
+    if command.trim().is_empty() {
+        return usage("run needs a command after --");
+    }
+    let stdin = if with_stdin {
+        let mut text = String::new();
+        if std::io::stdin().take(proto::MAX_STDIN as u64 + 1).read_to_string(&mut text).is_err() {
+            return usage("--stdin takes UTF-8 text");
+        }
+        if text.len() > proto::MAX_STDIN {
+            return usage("--stdin takes up to 64 KiB");
+        }
+        Some(text)
+    } else {
+        None
+    };
+    let conn = match Conn::open(ClientKind::Cli, agent) {
+        Ok(c) => c,
+        Err(e) => return fail(&e),
+    };
+    let req = Request::Run { server, user, command, stdin, timeout };
+    let (mut so, mut se) = (std::io::stdout().lock(), std::io::stderr().lock());
+    let res = run_call(conn, &req, |s, data| {
+        let _ = match s {
+            Stream::Stdout => so.write_all(data).and_then(|_| so.flush()),
+            Stream::Stderr => se.write_all(data).and_then(|_| se.flush()),
+        };
+    });
+    drop((so, se));
+    match res {
+        Err(e) => fail(&e),
+        Ok(Err((c, m))) => refused(c, &m),
+        Ok(Ok(d)) => {
+            if d.skipped.iter().any(|&n| n > 0) {
+                eprintln!("kite-cli: output over 16 MiB per stream was dropped ({} + {} bytes)", d.skipped[0], d.skipped[1]);
+            }
+            if d.timed_out || d.stopped {
+                let why = if d.timed_out { "timed out" } else { "stopped" };
+                let left = if d.orphaned { "; its processes may still run on the server" } else { "" };
+                eprintln!("kite-cli: the command {why}{left}");
+                return ExitCode::from(if d.timed_out { code::TIMEOUT } else { code::STOPPED });
+            }
+            match (d.code, d.signal) {
+                (Some(c), _) => ExitCode::from(c.min(255) as u8),
+                (None, Some(sig)) => {
+                    eprintln!("kite-cli: the command died of SIG{sig}");
+                    ExitCode::from(code::FAILED)
+                }
+                (None, None) => {
+                    eprintln!("kite-cli: the command ended without an exit status (connection lost?)");
+                    ExitCode::from(code::FAILED)
+                }
+            }
+        }
+    }
+}
+
+fn add(agent: &str, mut args: Vec<String>) -> ExitCode {
+    let Some(group) = take_opt(&mut args, "--group") else { return usage("add needs --group") };
+    let json = match take_opt(&mut args, "--file") {
+        Some(path) => match std::fs::read_to_string(&path) {
+            Ok(t) => t,
+            Err(e) => return usage(&format!("{path}: {e}")),
+        },
+        None => {
+            let mut t = String::new();
+            if std::io::stdin().take(proto::MAX_FRAME as u64).read_to_string(&mut t).is_err() {
+                return usage("stdin is not UTF-8 text");
+            }
+            t
+        }
+    };
+    match call(agent, &Request::Add { json, group }) {
+        Ok(Event::Added { codes }) => {
+            println!("added: {}", codes.join(", "));
+            ExitCode::SUCCESS
+        }
+        Ok(Event::Error { code, message }) => refused(code, &message),
+        Ok(_) => fail(&Fail::Io(std::io::Error::other("unexpected answer"))),
+        Err(e) => fail(&e),
+    }
+}
+
+fn skill(install: bool) -> ExitCode {
+    if !install {
+        print!("{SKILL}");
+        return ExitCode::SUCCESS;
+    }
+    let Some(home) = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }) else {
+        eprintln!("kite-cli: no home folder");
+        return ExitCode::from(code::FAILED);
+    };
+    let dir = std::path::PathBuf::from(home).join(".claude").join("skills").join("kite");
+    match std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join("SKILL.md"), SKILL)) {
+        Ok(()) => {
+            println!("installed: {}", dir.join("SKILL.md").display());
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("kite-cli: {}: {e}", dir.display());
+            ExitCode::from(code::FAILED)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn options_come_out_only_before_the_dashes() {
+        let mut a: Vec<String> = ["web1", "--user", "root", "--", "ls", "--user"].map(String::from).to_vec();
+        assert_eq!(take_opt(&mut a, "--user").as_deref(), Some("root"));
+        assert_eq!(a, ["web1", "--", "ls", "--user"]);
+        assert_eq!(take_opt(&mut a, "--user"), None);
+    }
+
+    #[test]
+    fn servers_print_grouped() {
+        let s = |code: &str, group: &str| ServerInfo {
+            code: code.into(),
+            group: group.into(),
+            description: String::new(),
+            host: "::1".into(),
+            port: 22,
+            users: vec!["root".into()],
+            default_user: "root".into(),
+            mode: proto::Mode::Ask,
+        };
+        let text = servers_text(&[s("a", "Web"), s("b", "Web")]);
+        assert_eq!(text.matches("[Web]").count(), 1);
+        assert!(text.contains("root@[::1]:22"));
+    }
+}

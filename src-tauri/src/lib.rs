@@ -4,6 +4,7 @@
 //! host keys, keys and secrets, local and server files. The rest still runs in the UI's
 //! `MockBackend`; the core modules arrive stage by stage.
 
+mod agent;
 #[cfg(windows)]
 mod autostart;
 mod edit;
@@ -83,13 +84,14 @@ pub fn run() {
                 Some(dir) => dir.clone(),
                 None => app.path().app_data_dir()?,
             };
-            app.manage(Arc::new(store::Store::new(dir)?));
+            let store = Arc::new(store::Store::new(dir.clone())?);
+            app.manage(store.clone());
             let log = Arc::new(log::Log::new(Some(app.handle().clone())));
             app.manage(log.clone());
             let ssh = ssh::Ssh::new(app.handle().clone(), log.clone());
             app.manage(ssh.clone());
+            app.manage(agent::Agent::new(app.handle().clone(), ssh.clone(), store.clone(), log.clone(), dir));
             app.manage(Arc::new(term::Terms::default()));
-            let store = app.state::<Arc<store::Store>>().inner().clone();
             let q = transfer::Transfers::new(app.handle().clone(), ssh.clone(), log.clone(), store);
             app.manage(q.clone());
             let copies = match &portable {
@@ -130,6 +132,13 @@ pub fn run() {
             ipc::update_install,
             ipc::update_page,
             ipc::import_read,
+            ipc::agent::agent_policy_get,
+            ipc::agent::agent_policy_set,
+            ipc::agent::agent_pending,
+            ipc::agent::agent_answer,
+            ipc::agent::agent_running,
+            ipc::agent::agent_stop_all,
+            ipc::agent::agent_cli_path,
             ipc::export_write,
             ipc::term_load,
             ipc::term_save,

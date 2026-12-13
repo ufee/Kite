@@ -176,6 +176,50 @@ export interface ImportServer {
   group: string;
 }
 
+/** What AI agents may do with the servers of a group. */
+export type AiMode = 'hidden' | 'list' | 'ask' | 'ask30' | 'trusted';
+/** Groups not listed are hidden; so is everything while off. */
+export interface AiPolicy {
+  enabled: boolean;
+  /** Off: the asking groups run commands without the dialog. */
+  confirm: boolean;
+  groups: Record<string, AiMode>;
+}
+/** A request from an AI agent that waits for the person. */
+export interface AiAsk {
+  id: number;
+  kind: 'run' | 'add';
+  /** What the agent calls itself: a claim, not checked. */
+  agent: string;
+  client: 'cli' | 'mcp';
+  /** The program on the other end of the channel, when the OS tells. */
+  exe: string | null;
+  server: string;
+  group: string;
+  host: string;
+  port: number;
+  user: string;
+  command: string;
+  /** Bytes of text the command gets on stdin. */
+  stdin: number;
+  /** The group allows "for 30 minutes". */
+  allow30: boolean;
+  /** `add` without a question: save the servers and answer, no dialog. */
+  auto: boolean;
+  /** `add`: the servers, checked by the core. */
+  servers: ImportServer[];
+}
+export type AiAnswer = { answer: 'run' } | { answer: 'allow30' } | { answer: 'deny' } | { answer: 'added'; codes: string[] };
+/** A command running for an agent. */
+export interface AiRunning {
+  id: number;
+  agent: string;
+  server: string;
+  user: string;
+  command: string;
+  since: number;
+}
+
 export interface TextFile {
   text: string;
   binary: boolean;
@@ -294,6 +338,17 @@ export interface Backend {
   /** Saves the export where the user picks; the path, or null when the dialog was closed. */
   exportWrite(json: string): Promise<string | null>;
 
+  // AI agents (kite-cli): what they may do, their requests and running commands
+  aiPolicyGet(): Promise<AiPolicy>;
+  aiPolicySet(p: AiPolicy): Promise<void>;
+  /** Requests still waiting for the person, oldest first. */
+  aiPending(): Promise<AiAsk[]>;
+  aiAnswer(id: number, a: AiAnswer): Promise<void>;
+  aiRunning(): Promise<AiRunning[]>;
+  aiStopAll(): Promise<void>;
+  /** Full path of kite-cli next to Kite, or null when it is not there (a dev build). */
+  aiCliPath(): Promise<string | null>;
+
   // Terminal: bytes go through `onData`, not through events
   /** `shell` is the setting (pwsh, powershell, cmd, or a path on Linux); servers run the user's login shell. */
   /** Output is UTF-8 bytes from the core (xterm parses them faster than strings) or text from the mock. */
@@ -328,6 +383,10 @@ export interface Backend {
   onEditFailed(cb: (src: Src, user: string, path: string, err: BackendError) => void): Unlisten;
   onLogRow(cb: (row: LogRow) => void): Unlisten;
   onLogUpdate(cb: (row: LogRow) => void): Unlisten;
+  onAiAsk(cb: (req: AiAsk) => void): Unlisten;
+  /** Requests nobody waits for any more (the agent left, timed out, agents turned off). */
+  onAiGone(cb: (ids: number[]) => void): Unlisten;
+  onAiRunning(cb: (list: AiRunning[]) => void): Unlisten;
   /** Folder contents changed by the core (transfer finished, move removed a source). */
   onFsChanged(cb: (src: Src, path: string) => void): Unlisten;
   /** Files dropped from a file manager where the page never gets the drop (WebKitGTK): their rows and the point in CSS pixels. */

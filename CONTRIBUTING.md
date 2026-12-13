@@ -12,8 +12,8 @@ Thanks for looking. Kite is a small personal project, so a short note first save
 npm ci
 npm run check                                   # UI types
 cd src-tauri
-cargo clippy --all-targets --locked -- -D warnings
-cargo test --locked
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
 ```
 
 CI runs the same checks and a secret scan. Comments in code are in English. Interface strings are written in Russian in the code; the English text goes to `ui/src/i18n/en.ts`.

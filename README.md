@@ -36,6 +36,7 @@
 - **Switch user in two clicks.** A server keeps several logins, each with its own key. The user chip in the pane header lists them: pick one and the pane reopens as that user. The same from the server's menu in the sidebar, or `user@code` in the palette.
 - **Works with your OpenSSH setup.** The same `~/.ssh/known_hosts`, the OpenSSH agent and the keys in `~/.ssh`.
 - **Careful with secrets.** Passwords live in the OS keychain, passphrases are never stored, neither reaches the log; the interface has no file system access.
+- **AI agents without your keys.** Claude Code, Codex or Cursor list your servers and run commands through Kite: `kite-cli` with a skill, or MCP. Kite logs in itself and returns only the output; off by default, a mode for each group, and a command you confirm in Kite unless you choose otherwise. See [AI agents](docs/ai-agents.md).
 - **Small.** A Rust core in the system WebView: v26.12.2 is a 4.8 MB installer on Windows and a 7.6 MB `tar.gz` on Linux.
 
 Not there yet: jump hosts, port forwarding, two-factor logins, signed builds.

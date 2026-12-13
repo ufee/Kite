@@ -155,6 +155,9 @@ enum HostMode {
     Ask,
     /// "Test" in the card: never ask, never write; report what we saw.
     Report,
+    /// A connection an AI agent asked for: a new key is asked about, a changed key is refused
+    /// without a dialog, so an agent cannot put that question in front of the person.
+    Agent,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -294,6 +297,8 @@ pub struct Session {
     pub posix_rename: bool,
     /// Several READDIR on one handle are safe here: see `sftp::Opened::in_order`.
     pub in_order: bool,
+    /// The host key was checked against known_hosts (not opened with checking off).
+    pub verified: bool,
     closing: AtomicBool,
 }
 
@@ -363,6 +368,10 @@ impl Ssh {
         self.strict.store(on, Ordering::Relaxed);
     }
 
+    pub fn strict(&self) -> bool {
+        self.strict.load(Ordering::Relaxed)
+    }
+
     fn status(&self, server: &str, user: &str, state: Option<SessionState>) {
         let _ = self.app.emit("ssh://status", StatusEvent { server, user, state });
     }
@@ -427,6 +436,13 @@ impl Ssh {
             Check::Unknown { others } => ("tofu", None, others),
             Check::Changed { old } => ("changed", Some(old), false),
         };
+        if shake.mode == HostMode::Agent
+            && let Some(old) = old
+        {
+            self.log.err(src, "KEY", format!("{algo} {fp}"), "ключ хоста изменился");
+            shake.set_seen(HostSeen::Changed { old, new: fp });
+            return false;
+        }
         if shake.mode == HostMode::Report {
             if let Some(old) = old {
                 self.log.err(src, "KEY", format!("{algo} {fp}"), "ключ хоста изменился");
@@ -594,7 +610,8 @@ impl Ssh {
     }
 
     async fn open_session(self: &Arc<Self>, t: &Target, method: &Method, mode: HostMode) -> Result<(Arc<Session>, watch::Receiver<bool>)> {
-        let Shaken { handle, dropped, fwd, openssh, .. } = self.handshake(t, method, mode).await?;
+        let Shaken { handle, dropped, fwd, openssh, seen } = self.handshake(t, method, mode).await?;
+        let verified = matches!(seen, HostSeen::Known | HostSeen::Trusted);
         let sftp::Opened { raw: sftp, version, home, posix_rename, in_order } = match sftp::open(&handle).await {
             Ok(v) => v,
             Err(e) => {
@@ -607,7 +624,7 @@ impl Ssh {
         // Other servers announce `limits@openssh.com` too (Apache MINA SSHD), and may answer READDIR
         // out of order: the version line has to agree.
         let in_order = in_order && openssh;
-        let s = Session { handle, host: t.host.clone(), port: t.port, fwd, sftp, home, code: t.code.clone(), posix_rename, in_order, closing: AtomicBool::new(false) };
+        let s = Session { handle, host: t.host.clone(), port: t.port, fwd, sftp, home, code: t.code.clone(), posix_rename, in_order, verified, closing: AtomicBool::new(false) };
         Ok((Arc::new(s), dropped))
     }
 
@@ -662,6 +679,16 @@ impl Ssh {
 
     /// The session of the pair, connecting if needed. Callers that come while it connects share the result.
     pub async fn connect(self: &Arc<Self>, server: &Server, user: &str) -> Result<Arc<Session>> {
+        self.connect_as(server, user, HostMode::Ask).await
+    }
+
+    /// [`Self::connect`] for an AI agent: a session it opens refuses a changed host key without asking.
+    /// An open session is shared as is; the caller checks `Session::verified` and the address.
+    pub async fn connect_for_agent(self: &Arc<Self>, server: &Server, user: &str) -> Result<Arc<Session>> {
+        self.connect_as(server, user, HostMode::Agent).await
+    }
+
+    async fn connect_as(self: &Arc<Self>, server: &Server, user: &str, mode: HostMode) -> Result<Arc<Session>> {
         let pair: Pair = (server.id.clone(), user.to_owned());
         let fut = {
             let mut slots = self.slots();
@@ -671,7 +698,7 @@ impl Ssh {
                 _ => {
                     let epoch = self.epoch.fetch_add(1, Ordering::Relaxed);
                     let (me, srv, u) = (self.clone(), server.clone(), user.to_owned());
-                    let fut = async move { me.establish(srv, u, epoch).await }.boxed().shared();
+                    let fut = async move { me.establish(srv, u, epoch, mode).await }.boxed().shared();
                     slots.insert(pair.clone(), Slot::Pending { epoch, fut: fut.clone() });
                     self.status(&pair.0, &pair.1, Some(SessionState::Wait));
                     fut
@@ -681,10 +708,10 @@ impl Ssh {
         fut.await
     }
 
-    async fn establish(self: Arc<Self>, server: Server, user: String, epoch: u64) -> Result<Arc<Session>> {
+    async fn establish(self: Arc<Self>, server: Server, user: String, epoch: u64, mode: HostMode) -> Result<Arc<Session>> {
         let t = Self::target(&server, &user);
         let res = match Self::method_for(&server, &user).await {
-            Ok(method) => self.open_session(&t, &method, HostMode::Ask).await,
+            Ok(method) => self.open_session(&t, &method, mode).await,
             Err(e) => {
                 if matches!(e, Error::NoSecret) {
                     self.log.err(&t.code, "AUTH", format!("password · {user}"), "пароль не сохранён");

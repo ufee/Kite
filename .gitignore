@@ -2,6 +2,8 @@ node_modules/
 dist/
 target/
 src-tauri/gen/
+# kite-cli copies for `tauri build`, made by scripts/kite-cli.sh
+src-tauri/binaries/
 *.log
 .DS_Store
 Thumbs.db

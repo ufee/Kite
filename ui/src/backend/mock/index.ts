@@ -5,7 +5,7 @@
  * a transfer engine, external editing and pretend shells.
  */
 import type {
-  AgentStatus, Backend, BackendError, BatchReport, ConflictPolicy, Endpoint, Entry, HostKeyRequest, LogRow, PassphraseRequest,
+  AgentStatus, AiAnswer, AiAsk, AiPolicy, AiRunning, Backend, BackendError, BatchReport, ConflictPolicy, Endpoint, Entry, HostKeyRequest, LogRow, PassphraseRequest,
   PtyExit, Server, ServerConfig, ServerDraft, ServerId, SessionState, Src, StateDoc, TestResult, TextFile, TransferItem, Unlisten, UpdateInfo,
 } from '../types';
 import type { Store } from '../store';
@@ -58,6 +58,7 @@ export class MockBackend implements Backend {
   private demo = new Map<ServerId, DemoServer>();
   private known = new Map<string, string>();
   private strict = true;
+  private aiPolicy: AiPolicy = { enabled: false, confirm: true, groups: {} };
   private sessions = new Map<string, SessionState>();
   private pending = new Map<string, Promise<void>>();
   private secrets = new Map<string, string>();
@@ -102,6 +103,9 @@ export class MockBackend implements Backend {
   onHostkey(cb: (req: HostKeyRequest) => void) { return this.on('hostkey', cb); }
   onPassphrase(cb: (req: PassphraseRequest) => void) { return this.on('passphrase', cb); }
   onPromptGone(cb: (reqIds: number[]) => void) { return this.on('promptGone', cb); }
+  onAiAsk(cb: (req: AiAsk) => void) { return this.on('aiAsk', cb); }
+  onAiGone(cb: (ids: number[]) => void) { return this.on('aiGone', cb); }
+  onAiRunning(cb: (list: AiRunning[]) => void) { return this.on('aiRunning', cb); }
   onTransferState(cb: (items: TransferItem[]) => void) { return this.on('transfer', cb); }
   onTransferBatch(cb: (r: BatchReport) => void) { return this.on('batch', cb); }
   onEditChanged(cb: (src: Src, user: string, path: string, uploaded: boolean) => void) { return this.on('edit', cb); }
@@ -731,6 +735,15 @@ export class MockBackend implements Backend {
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
     return 'servers.json';
   }
+
+  /* ---------- AI agents: the gateway lives in the core; the demo has no agents ---------- */
+  async aiPolicyGet() { return structuredClone(this.aiPolicy); }
+  async aiPolicySet(p: AiPolicy) { this.aiPolicy = structuredClone(p); }
+  async aiPending(): Promise<AiAsk[]> { return []; }
+  async aiAnswer(_id: number, _a: AiAnswer) {}
+  async aiRunning(): Promise<AiRunning[]> { return []; }
+  async aiStopAll() {}
+  async aiCliPath(): Promise<string | null> { return null; }
 
   /* ---------- Terminal ---------- */
   async ptyOpen(src: Src, user: string, cwd: string, _shell: string, _cols: number, _rows: number,
