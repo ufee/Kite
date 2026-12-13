@@ -14,7 +14,7 @@ import { MockBackend } from './mock';
 import { fail } from './mock/fs';
 import type { Store } from './store';
 import type {
-  AgentStatus, BackendError, BatchReport, ConflictPolicy, Endpoint, Entry, ErrCode, HostKeyRequest, ImportServer, LogRow, PassphraseRequest,
+  AgentStatus, AiAnswer, AiAsk, AiPolicy, AiRunning, BackendError, BatchReport, ConflictPolicy, Endpoint, Entry, ErrCode, HostKeyRequest, ImportServer, LogRow, PassphraseRequest,
   PtyExit, Server, ServerConfig, ServerDraft, ServerId, SessionState, Src, TestResult, TextFile, TransferItem, UpdateInfo,
 } from './types';
 
@@ -140,6 +140,9 @@ export class TauriBackend extends MockBackend {
     void listen<HostKeyRequest>('ssh://hostkey', e => this.emit('hostkey', e.payload));
     void listen<PassphraseRequest>('ssh://passphrase', e => this.emit('passphrase', e.payload));
     void listen<number[]>('ssh://prompt-gone', e => this.emit('promptGone', e.payload));
+    void listen<AiAsk>('agent://ask', e => this.emit('aiAsk', e.payload));
+    void listen<number[]>('agent://gone', e => this.emit('aiGone', e.payload));
+    void listen<AiRunning[]>('agent://running', e => this.emit('aiRunning', e.payload));
     // A reloaded window lost the dialogs of the page before: their connections stop waiting.
     void invoke('prompts_reset').catch(() => undefined);
     void listen<CoreRow>('log://row', e => this.emit('log', row(e.payload)));
@@ -263,6 +266,15 @@ export class TauriBackend extends MockBackend {
   /* ---------- Import and export ---------- */
   override importRead(text: string) { return call<ImportServer[]>('import_read', { text }); }
   override exportWrite(json: string) { return call<string | null>('export_write', { json }); }
+
+  /* ---------- AI agents ---------- */
+  override aiPolicyGet() { return call<AiPolicy>('agent_policy_get'); }
+  override aiPolicySet(policy: AiPolicy) { return call<void>('agent_policy_set', { policy }); }
+  override aiPending() { return call<AiAsk[]>('agent_pending'); }
+  override aiAnswer(id: number, answer: AiAnswer) { return call<void>('agent_answer', { id, answer }); }
+  override aiRunning() { return call<AiRunning[]>('agent_running'); }
+  override aiStopAll() { return call<void>('agent_stop_all'); }
+  override aiCliPath() { return call<string | null>('agent_cli_path'); }
 
   /* ---------- Transfers: the core owns the queue and keeps it on disk ---------- */
   /**

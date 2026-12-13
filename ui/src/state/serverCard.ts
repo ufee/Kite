@@ -3,7 +3,7 @@ import { nextTick } from 'vue';
 import { backend, isBackendError, type Server, type ServerDraft, type ServerId } from '../backend';
 import { tr, trn } from '../i18n';
 import { ask, choiceBox, closeDlg, confirmBox, dlg, dlgOf, nameBox, toast } from './overlay';
-import { addGroup, emptyGroups, groupOrder, moveServer, newServerId, recent, renameGroup, saveServers, servers, sessions, srvBy } from './servers';
+import { addGroup, emptyGroups, groupOrder, moveAiMode, moveServer, newServerId, recent, renameGroup, saveServers, servers, sessions, srvBy } from './servers';
 import { paneFor, panes, setSource } from './panes';
 import { terms } from './terms';
 import { transfersOn } from './queue';
@@ -204,6 +204,7 @@ export async function deleteGroup(name: string) {
     if (!emptyGroups.delete(name)) return;
     delete ui.closed[name];
     await saveServers();
+    void moveAiMode(name, null);
     toast(tr('Группа «{g}» удалена', { g: name }), 'ok');
     return;
   }
@@ -218,6 +219,8 @@ export async function deleteGroup(name: string) {
   else for (const s of list) await dropServer(s.id);
   delete ui.closed[name];
   await saveServers();
+  // A group made later under this name starts hidden again.
+  void moveAiMode(name, null);
   toast(r === 'ok' ? tr('Группа «{g}» удалена, серверы перенесены в «{t}»', { g: name, t: into }) : tr('Группа «{g}» удалена вместе с серверами', { g: name }), 'ok');
 }
 

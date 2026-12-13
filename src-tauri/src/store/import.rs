@@ -12,7 +12,7 @@ use super::servers::ServerUser;
 /// Bigger files are not a server list.
 pub const MAX_IMPORT: usize = 2 * 1024 * 1024;
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Parsed {
     pub code: String,

@@ -1,9 +1,11 @@
 #!/bin/sh
 # Packs a Linux release build into the files that go to GitHub Releases:
 #   Kite-v<version>-amd64.AppImage  AppImage built by `tauri build --bundles appimage`, WebKitGTK inside
-#   Kite-v<version>-amd64.tar.gz    Kite/kite from the same build; WebKitGTK 4.1 comes from the system
+#   Kite-v<version>-amd64.tar.gz    Kite/kite from the same build and Kite/kite-cli, the AI agents' client;
+#                                   WebKitGTK 4.1 comes from the system
 #   SHA256SUMS.txt
-# Usage: scripts/package.sh [out]   (run from the repository root after `npx tauri build --bundles appimage`)
+# Usage: scripts/package.sh [out]   (run from the repository root after `npx tauri build --bundles appimage`
+#                                    and scripts/kite-cli.sh)
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -20,6 +22,7 @@ cp "$target/bundle/appimage/Kite_${version}_amd64.AppImage" "$out/Kite-v$version
 stage=$(mktemp -d)
 mkdir "$stage/Kite"
 cp "$target/kite" "$stage/Kite/kite"
+cp "$target/kite-cli" "$stage/Kite/kite-cli"
 cp "$root/LICENSE" "$stage/Kite/LICENSE.txt"
 cp "$root/THIRD_PARTY_LICENSES.txt" "$stage/Kite/THIRD_PARTY_LICENSES.txt"
 tar -czf "$out/Kite-v$version-amd64.tar.gz" -C "$stage" --owner=0 --group=0 Kite

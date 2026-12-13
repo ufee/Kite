@@ -74,8 +74,9 @@ jobs:
 
       - name: Clippy
         working-directory: src-tauri
-        run: cargo clippy --all-targets --locked -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
+      # The core, the agents' protocol and kite-cli.
       - name: Tests
         working-directory: src-tauri
-        run: cargo test --locked
+        run: cargo test --workspace --locked

@@ -11,6 +11,7 @@ import { shellPath } from '../../state/terms';
 import { checkUpdate, getUpdate, short, upd } from '../../state/update';
 import { LOCAL_WIN } from '../../util/paths';
 import Icon from '../Icon.vue';
+import AiSettings from '../AiSettings.vue';
 
 defineProps<{ d: Record<string, any> }>();
 const agent = ref<AgentStatus | null>(null);
@@ -72,6 +73,7 @@ const updNote = computed(() => {
         <h3 class="h3">{{ tr('Серверы') }}</h3>
         <button class="btn sec" @click="openImport()"><Icon n="swap" s="s" />{{ tr('Импорт и экспорт…') }}</button>
       </div>
+      <AiSettings />
       <div>
         <h3 class="h3">{{ tr('Передачи') }}</h3>
         <div class="set-grid">

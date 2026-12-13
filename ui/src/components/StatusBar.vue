@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed } from 'vue';
 import { tr } from '../i18n';
 import { copyText, fmtSpeed } from '../util/format';
 import { LOCAL_MAC, LOCAL_WIN } from '../util/paths';
@@ -8,6 +9,7 @@ import { toggleLog } from '../state/log';
 import { getUpdate, short, upd } from '../state/update';
 import { idleInfo } from '../state/panes';
 import { active, pauseAll, qErr, qStat, queue, routeLabel } from '../state/queue';
+import { aiRunning, aiStopAll } from '../state/ai';
 import Icon from './Icon.vue';
 import Wave from './Wave.vue';
 import LogWin from './LogWin.vue';
@@ -19,6 +21,8 @@ async function copyVersion() {
   await copyText(`Kite v${VERSION}${__APP_COMMIT__ ? ' (' + __APP_COMMIT__ + ')' : ''} · ${LOCAL_WIN ? 'Windows x64' : LOCAL_MAC ? 'macOS arm64' : 'Linux x64'}`);
   toast('Версия скопирована', 'ok', null, 1800);
 }
+// Agent commands in flight: the full list in the tooltip, one click stops them all.
+const aiTitle = computed(() => aiRunning.value.map(r => `${r.agent} · ${r.user}@${r.server}: ${r.command}`).join('\n') + '\n\n' + tr('Остановить все'));
 </script>
 
 <template>
@@ -34,6 +38,7 @@ async function copyVersion() {
     </template>
     <span v-else class="faint ell">{{ idleInfo() }}</span>
     <div class="grow"></div>
+    <button v-if="aiRunning.length" class="textbtn" style="color:var(--warn)" :title="aiTitle" @click="aiStopAll"><Icon n="x" s="s" />{{ tr('Агент: {n}', { n: aiRunning.length }) }}</button>
     <button v-if="qErr.length" class="textbtn" style="color:var(--bad)" @click="ui.queueOpen = !ui.queueOpen"><Icon n="warn" s="s" />{{ tr('Ошибок: {n}', { n: qErr.length }) }}</button>
     <button v-if="queue.length" class="textbtn" :class="{ on: ui.queueOpen }" :title="tr('Очередь передач')" @click="ui.queueOpen = !ui.queueOpen">{{ tr('Очередь') }}<span class="faint">{{ active.length }}</span></button>
     <button class="textbtn dbg-btn" :class="{ on: ui.logOpen, alert: ui.logErr }" :title="tr(ui.logErr ? 'Есть новые ошибки' : 'Журнал операций')" @click="toggleLog"><Wave />{{ tr('Отладка') }}</button>

@@ -25,8 +25,8 @@ npx tauri build --bundles app        # macOS Kite.app, signed ad hoc; scripts/pa
 Core checks, from `src-tauri/`:
 
 ```bash
-cargo clippy --all-targets --locked -- -D warnings
-cargo test --locked
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
 ```
 
 ## Conventions

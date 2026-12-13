@@ -24,6 +24,7 @@ ui/ (Vue 3, TypeScript)          src-tauri/ (Rust, Tauri 2)
 | `store/` | JSON files in the data folder, atomic writes; `servers.json` import parsing |
 | `secrets/` | Passwords in the OS keychain |
 | `log/` | Debug log: an in-memory ring of 1000 rows sent to the UI as events |
+| `agent/` | Gateway for AI agents: a per-user pipe or socket for `kite-cli` (`crates/kite-cli`, protocol in `crates/kite-agent-proto`), policy by group, the confirmation queue, commands on shared sessions, the agent log. See [AI agents](ai-agents.md#how-it-works) |
 | `portable.rs` | Portable mode switch |
 | `webview.rs` | WebView hardening: no browser keys, menus, zoom or navigation |
 | `error.rs` | Errors that cross into the UI: a code and facts, never wording |

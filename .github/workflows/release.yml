@@ -11,6 +11,8 @@ on:
       - scripts/package.ps1
       - scripts/package.sh
       - scripts/package-macos.sh
+      - scripts/kite-cli.sh
+      - src-tauri/tauri.kite-cli.conf.json
       - scripts/dmg-settings.py
       - scripts/dmgbuild-requirements.txt
       - brand/dmg-background*
@@ -65,9 +67,14 @@ jobs:
         with:
           workspaces: src-tauri
 
+      # kite-cli, the AI agents' client, goes next to Kite.exe: in the installer and in the portable zip.
+      - name: kite-cli
+        shell: bash
+        run: scripts/kite-cli.sh
+
       # Third-party licenses, the UI and the core, then the NSIS installer.
       - name: Build
-        run: npx tauri build --ci
+        run: npx tauri build --ci --config src-tauri/tauri.kite-cli.conf.json
 
       - name: Package
         shell: pwsh
@@ -117,6 +124,11 @@ jobs:
       - name: Build
         run: npx tauri build --ci --bundles appimage
 
+      # kite-cli, the AI agents' client, goes into the tar.gz only: inside the AppImage its path would last
+      # only while the image is mounted, and an agent keeps the path it was given.
+      - name: kite-cli
+        run: scripts/kite-cli.sh
+
       - name: Package
         run: scripts/package.sh
 
@@ -161,9 +173,13 @@ jobs:
         with:
           workspaces: src-tauri
 
+      # kite-cli, the AI agents' client, goes into Kite.app/Contents/MacOS next to Kite.
+      - name: kite-cli
+        run: scripts/kite-cli.sh
+
       # Third-party licenses, the UI and the core, then Kite.app signed ad hoc; the dmg is packed by the script.
       - name: Build
-        run: npx tauri build --ci --bundles app
+        run: npx tauri build --ci --bundles app --config src-tauri/tauri.kite-cli.conf.json
 
       # dmgbuild lays out the dmg window (scripts/dmg-settings.py) without Finder; in a venv of its own,
       # wheels only and pinned by hash with its dependencies: the dmg it makes gets the updater signature.

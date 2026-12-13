@@ -1,0 +1,23 @@
+[package]
+name = "kite-cli"
+version = "26.12.6"
+description = "Kite for AI agents: servers and commands from the command line and over MCP"
+license = "MIT"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+
+[[bin]]
+name = "kite-cli"
+path = "src/main.rs"
+
+[dependencies]
+kite-agent-proto = { path = "../kite-agent-proto" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Threading", "Win32_System_Console"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

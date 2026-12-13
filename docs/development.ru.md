@@ -25,8 +25,8 @@ npx tauri build --bundles app        # Kite.app для macOS с ad-hoc подп�
 Проверки ядра, из `src-tauri/`:
 
 ```bash
-cargo clippy --all-targets --locked -- -D warnings
-cargo test --locked
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
 ```
 
 ## Соглашения

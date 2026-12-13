@@ -69,7 +69,7 @@ function dlgEnter(e: KeyboardEvent, target: Element | null) {
   (document.activeElement as HTMLElement | null)?.blur?.(); // a lazy field commits its value first
   btn.click();
 }
-const UNASKED = ['hostkey', 'conflict'];
+const UNASKED = ['hostkey', 'conflict', 'agent'];
 
 function paneKey(e: KeyboardEvent, ctrl: boolean) {
   const i = ui.focus, p = panes[i];

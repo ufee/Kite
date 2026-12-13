@@ -13,12 +13,13 @@ import FileDlg from './dialogs/FileDlg.vue';
 import KeysDlg from './dialogs/KeysDlg.vue';
 import PassphraseDlg from './dialogs/PassphraseDlg.vue';
 import NameDlg from './dialogs/NameDlg.vue';
+import AiAskDlg from './dialogs/AiAskDlg.vue';
 
 // A click on the backdrop closes only the dialogs that hold nothing to lose.
 const LIGHT = ['confirm', 'keys', 'chmod', 'settings', 'dest', 'file', 'name'];
 const VIEWS = {
   confirm: ConfirmDlg, conflict: ConflictDlg, hostkey: HostKeyDlg, server: ServerDlg, import: ImportDlg, chmod: ChmodDlg,
-  settings: SettingsDlg, dest: DestDlg, file: FileDlg, keys: KeysDlg, passphrase: PassphraseDlg, name: NameDlg,
+  settings: SettingsDlg, dest: DestDlg, file: FileDlg, keys: KeysDlg, passphrase: PassphraseDlg, name: NameDlg, agent: AiAskDlg,
 };
 
 // The focus moves into a new dialog, so Enter answers it instead of reaching the terminal or the list behind,

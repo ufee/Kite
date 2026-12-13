@@ -19,6 +19,8 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
+#[cfg(test)]
+pub use servers::ServerUser;
 pub use servers::{KeyMode, Server, ServerConfig};
 
 /// Terminal history is capped by the UI at 1000 lines; this guards the disk against a runaway tab.

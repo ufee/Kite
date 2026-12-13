@@ -2604,6 +2604,7 @@ dependencies = [
  "data-encoding",
  "futures",
  "keyring",
+ "kite-agent-proto",
  "notify",
  "portable-pty",
  "ring",
@@ -2624,6 +2625,28 @@ dependencies = [
  "windows-core",
  "windows-sys 0.61.2",
  "zeroize",
+]
+
+[[package]]
+name = "kite-agent-proto"
+version = "26.12.6"
+dependencies = [
+ "dirs",
+ "libc",
+ "serde",
+ "serde_json",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "kite-cli"
+version = "26.12.6"
+dependencies = [
+ "kite-agent-proto",
+ "libc",
+ "serde",
+ "serde_json",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
