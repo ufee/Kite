@@ -9,8 +9,8 @@ use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo, SDDL_REVISION_1, SE_KERNEL_OBJECT,
 };
 use windows_sys::Win32::Security::{
-    EqualSid, GetTokenInformation, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER,
-    TokenUser,
+    DACL_SECURITY_INFORMATION, EqualSid, GetTokenInformation, OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR,
+    PSID, SECURITY_ATTRIBUTES, SetFileSecurityW, TOKEN_QUERY, TOKEN_USER, TokenUser,
 };
 use windows_sys::Win32::System::Pipes::{GetNamedPipeClientProcessId, GetNamedPipeServerProcessId};
 use windows_sys::Win32::System::Threading::{
@@ -100,6 +100,17 @@ impl Drop for SecurityDescriptor {
     }
 }
 
+/// Leaves a file to the current user only: the rules inherited from the folder go, one rule for
+/// the user stays. The same as mode 0600 on unix.
+pub fn restrict_to_me(path: &std::path::Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    let sd = SecurityDescriptor::owner_only()?;
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    // SAFETY: a NUL-terminated path and a valid descriptor that lives through the call.
+    let ok = unsafe { SetFileSecurityW(wide.as_ptr(), DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, sd.as_ptr()) };
+    if ok == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
+}
+
 /// The kernel object (the pipe the client opened) is owned by the current user. Another account
 /// that took the name first cannot make its pipe ours: setting someone else as owner needs a
 /// privilege that only an administrator has.
@@ -161,5 +172,10 @@ mod tests {
         assert!(sid.starts_with("S-1-"), "{sid}");
         assert!(!SecurityDescriptor::owner_only().unwrap().as_ptr().is_null());
         assert!(exe_of(std::process::id()).unwrap().to_lowercase().ends_with(".exe"));
+        let f = std::env::temp_dir().join(format!("kite-acl-{}", std::process::id()));
+        std::fs::write(&f, b"x").unwrap();
+        restrict_to_me(&f).unwrap();
+        assert_eq!(std::fs::read(&f).unwrap(), b"x");
+        let _ = std::fs::remove_file(f);
     }
 }

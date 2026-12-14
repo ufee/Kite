@@ -3,7 +3,7 @@ import { ref } from 'vue';
 import { backend, type AiAnswer, type AiAsk, type AiRunning, type ImportServer } from '../backend';
 import { tr } from '../i18n';
 import { ask, dropDialogs, toast } from './overlay';
-import { groupOrder, newServerId, saveServers, servers, srvByCode } from './servers';
+import { groupOrder, newServerId, saveServers, servers, srvBy, srvByCode } from './servers';
 
 export const aiRunning = ref<AiRunning[]>([]);
 
@@ -13,6 +13,10 @@ function openAsk(req: AiAsk) {
   if (req.auto && req.kind === 'add') {
     // No confirmation for this group: save at once, the toast tells what came in.
     void aiAddServers(req.servers, req.group, true).then(codes => answer(codes.length ? { answer: 'added', codes } : { answer: 'deny' }));
+    return;
+  }
+  if (req.auto && req.kind === 'update') {
+    void aiUpdateServer(req, true).then(ok => answer({ answer: ok ? 'updated' : 'deny' }));
     return;
   }
   ask<AiAnswer>('agent', { ...req }).then(answer);
@@ -52,6 +56,26 @@ export async function aiAddServers(list: ImportServer[], group: string, auto = f
   }
   toast(tr(auto ? 'ИИ-агент добавил серверов: {n}' : 'Добавлено серверов: {n}', { n: fresh.length }), 'ok');
   return fresh.map(s => s.code);
+}
+
+/** Applies an agent's change to one card: the new address or port, one more user. Nothing else
+ *  changes; the old address keeps its known_hosts record, as with a change made by hand. */
+export async function aiUpdateServer(req: AiAsk, auto = false): Promise<boolean> {
+  const s = srvBy(req.serverId);
+  if (!s) return false;
+  const was = { host: s.host, port: s.port, users: s.users };
+  if (req.changed.includes('host')) s.host = req.host;
+  if (req.changed.includes('port')) s.port = req.port;
+  if (req.changed.includes('user') && req.user && !s.users.some(u => u.name === req.user)) s.users = [...s.users, { name: req.user, key: 'auto' }];
+  try {
+    await saveServers();
+  } catch {
+    Object.assign(s, was);
+    toast('Не удалось сохранить список серверов', 'bad');
+    return false;
+  }
+  toast(tr(auto ? 'ИИ-агент изменил {c}' : '{c} сохранён', { c: s.code }), 'ok');
+  return true;
 }
 
 /* ---------- What the person sees of a command ---------- */

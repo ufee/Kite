@@ -1,6 +1,7 @@
 //! `agent-log.jsonl`: what agents asked for and what came of it, one JSON line each. Commands are
-//! kept as written so the person can see later what ran; output is never kept. Over 1 MiB the
-//! file moves to `.1` (and `.1` to `.2`).
+//! kept as written so the person can see later what ran; output is never kept. Over 8 MiB the
+//! file moves to `.1` (and `.1` to `.2`). The files are for the user only (0600, or one access
+//! rule on Windows).
 
 use std::{
     io::Write,
@@ -12,7 +13,8 @@ use std::{
 use serde::Serialize;
 
 const FILE: &str = "agent-log.jsonl";
-const MAX: u64 = 1 << 20;
+/// A deploy writes a few lines; 8 MiB × 3 keeps months of them.
+const MAX: u64 = 8 << 20;
 
 #[derive(Serialize, Default)]
 pub struct Entry<'a> {
@@ -51,7 +53,9 @@ pub struct Journal {
 
 impl Journal {
     pub fn new(dir: PathBuf) -> Self {
-        Self { dir, write: Mutex::new(()) }
+        let j = Self { dir, write: Mutex::new(()) };
+        j.restrict_existing();
+        j
     }
 
     /// Best effort: a full disk must not stop a command.
@@ -69,9 +73,34 @@ impl Journal {
         opts.create(true).append(true);
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+        #[cfg(windows)]
+        let new = !path.exists();
         if let Ok(mut f) = opts.open(&path) {
             let _ = f.write_all(&line);
         }
+        #[cfg(windows)]
+        if new {
+            restrict(&path);
+        }
+    }
+
+    /// Files of an older Kite, made with the folder's rules: once at start.
+    fn restrict_existing(&self) {
+        #[cfg(windows)]
+        for name in [FILE.to_owned(), format!("{FILE}.1"), format!("{FILE}.2")] {
+            let p = self.dir.join(name);
+            if p.exists() {
+                restrict(&p);
+            }
+        }
+    }
+}
+
+/// The journal holds commands as written: on Windows it is for the user only, as 0600 on unix.
+#[cfg(windows)]
+fn restrict(path: &std::path::Path) {
+    if let Err(e) = kite_agent_proto::win::restrict_to_me(path) {
+        eprintln!("agent journal: access rules not set on {}: {e}", path.display());
     }
 }
 

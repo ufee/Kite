@@ -11,11 +11,19 @@ use std::{
     time::{Duration, Instant},
 };
 
-use kite_agent_proto::{self as proto, ErrorCode, Event, Mode, Stream};
+use kite_agent_proto::{self as proto, ErrorCode, Event, Mode, RunCall, Stream};
 use russh::ChannelMsg;
-use tokio::sync::watch;
+use tokio::{
+    io::{AsyncWrite, AsyncWriteExt},
+    sync::{mpsc, watch},
+};
 
-use super::{Agent, Answer, AskView, Peer, Refusal, Running, code_name, fired, journal::Entry, listen::Conn, lock, now_ms, users_of};
+use super::{
+    Agent, Answer, AskView, Peer, Refusal, Running, code_name, fired,
+    journal::Entry,
+    listen::{Conn, Sent, StdinMsg},
+    lock, now_ms, users_of,
+};
 use crate::{
     error::Error,
     fs::{login_line, sh_quote},
@@ -28,14 +36,10 @@ use crate::{
 const STOP_GRACE: Duration = Duration::from_secs(4);
 /// Stderr held back while looking for the pid mark.
 const MARK_WINDOW: usize = 8 * 1024;
-
-pub(super) struct RunRequest {
-    pub server: String,
-    pub user: Option<String>,
-    pub command: String,
-    pub stdin: Option<String>,
-    pub timeout: Option<u32>,
-}
+/// How often a `wait_slot` call looks again for a place on a busy session.
+const SLOT_POLL: Duration = Duration::from_millis(250);
+/// A `--fresh` connection stays this long after a stop, so the kill of the process group ends.
+const FRESH_LINGER: Duration = Duration::from_secs(12);
 
 /// Counts the agent's commands on one session; frees its place when dropped.
 struct SessionSlot<'a> {
@@ -56,16 +60,34 @@ impl Drop for SessionSlot<'_> {
 }
 
 impl Agent {
-    pub(super) async fn run(self: &Arc<Self>, peer: &Peer, req: RunRequest, conn: &mut Conn) -> Result<(), Refusal> {
-        let RunRequest { server: code, user, command, stdin, timeout } = req;
+    pub(super) async fn run(self: &Arc<Self>, peer: &Peer, req: RunCall, conn: &mut Conn) -> Result<(), Refusal> {
+        let RunCall { server: code, id: card, user, command, stdin, timeout, stdin_stream, no_limit, wait_slot, fresh } = req;
         if command.trim().is_empty() {
             return Err(Refusal::new(ErrorCode::BadRequest, "empty command"));
         }
         if command.len() > proto::MAX_COMMAND || stdin.as_ref().is_some_and(|s| s.len() > proto::MAX_STDIN) {
             return Err(Refusal::new(ErrorCode::TooLarge, "command over 16 KiB or stdin over 64 KiB"));
         }
-        let timeout = timeout.unwrap_or(proto::DEFAULT_TIMEOUT).clamp(1, proto::MAX_TIMEOUT);
-        let (server, mode) = self.find(&code)?;
+        if !peer.streams() && (stdin_stream || no_limit || wait_slot.is_some() || fresh) {
+            return Err(Refusal::new(ErrorCode::BadRequest, "streams, no_limit, wait_slot and fresh are for kite-cli on protocol 2"));
+        }
+        if stdin_stream && stdin.is_some() {
+            return Err(Refusal::new(ErrorCode::BadRequest, "stdin text and stdin_stream together"));
+        }
+        // The CLI on proto 2 may run without a limit (0) or past 10 minutes; MCP keeps the old range.
+        let timeout = match timeout {
+            Some(0) if peer.streams() => None,
+            t if peer.streams() => Some(t.unwrap_or(proto::DEFAULT_TIMEOUT)),
+            t => Some(t.unwrap_or(proto::DEFAULT_TIMEOUT).clamp(1, proto::MAX_TIMEOUT)),
+        }
+        .map(|s| Duration::from_secs(s.into()));
+        let stdin = match (stdin, stdin_stream) {
+            (Some(t), _) => Stdin::Text(t),
+            (None, true) => Stdin::Stream(conn.take_stdin().ok_or_else(|| Refusal::new(ErrorCode::Internal, "no stdin stream"))?),
+            (None, false) => Stdin::None,
+        };
+        let (server, mode) = self.find(&code, card.as_deref())?;
+        let code = server.code.clone();
         let user = user.filter(|u| !u.is_empty()).unwrap_or_else(|| server.default_user.clone());
         let entry = |decision: &'static str| Entry {
             agent: &peer.agent,
@@ -97,21 +119,16 @@ impl Agent {
             _ => {
                 conn.send(Event::Pending);
                 let view = AskView {
-                    id: 0,
-                    kind: "run",
-                    agent: peer.agent.clone(),
-                    client: peer.client,
-                    exe: peer.exe.clone(),
                     server: server.code.clone(),
                     group: server.group.clone(),
                     host: server.host.trim().to_owned(),
                     port: server.port,
                     user: user.clone(),
                     command: command.clone(),
-                    stdin: stdin.as_ref().map_or(0, String::len),
+                    stdin: if let Stdin::Text(t) = &stdin { t.len() } else { 0 },
+                    stdin_stream: matches!(stdin, Stdin::Stream(_)),
                     allow30: mode == Mode::Ask30,
-                    auto: false,
-                    servers: Vec::new(),
+                    ..AskView::new("run", peer)
                 };
                 let mut cancel = conn.cancel.clone();
                 match self.ask(view, &mut cancel).await {
@@ -127,23 +144,56 @@ impl Agent {
             }
         };
 
-        let Ok(_permit) = self.commands.clone().try_acquire_owned() else {
-            return refuse(Refusal::new(ErrorCode::Busy, "4 agent commands already run; try again when one ends"));
-        };
-        let pair = (server.id.clone(), user.clone());
-        {
-            let mut m = lock(&self.per_session);
-            let n = m.entry(pair.clone()).or_default();
-            if *n >= super::PER_SESSION {
-                return refuse(Refusal::new(ErrorCode::Busy, format!("2 agent commands already run on {code}")));
-            }
-            *n += 1;
-        }
-        let _slot = SessionSlot { agent: self, pair };
-
+        // A busy gateway answers `busy` at once, or within `wait_slot` seconds the slot frees.
         let mut cancel = conn.cancel.clone();
+        let until = wait_slot.map(|s| tokio::time::Instant::now() + Duration::from_secs(s.into()));
+        let busy = |what: String| Refusal::new(ErrorCode::Busy, what);
+        let _permit = match self.commands.clone().try_acquire_owned() {
+            Ok(p) => p,
+            Err(_) => {
+                let all_busy = || busy(format!("{} agent commands already run; try again when one ends", super::COMMANDS));
+                let Some(until) = until else { return refuse(all_busy()) };
+                tokio::select! {
+                    p = self.commands.clone().acquire_owned() => match p {
+                        Ok(p) => p,
+                        Err(_) => return refuse(all_busy()),
+                    },
+                    _ = tokio::time::sleep_until(until) => return refuse(all_busy()),
+                    _ = fired(&mut cancel) => return refuse(Refusal::new(ErrorCode::Cancelled, "cancelled")),
+                }
+            }
+        };
+        // A separate connection has its own channels: the limit per session is not about it.
+        let _slot = if fresh {
+            None
+        } else {
+            let pair = (server.id.clone(), user.clone());
+            loop {
+                {
+                    let mut m = lock(&self.per_session);
+                    let n = m.entry(pair.clone()).or_default();
+                    if *n < super::PER_SESSION {
+                        *n += 1;
+                        break;
+                    }
+                }
+                let session_busy = || busy(format!("{} agent commands already run on {code}", super::PER_SESSION));
+                match until {
+                    Some(u) if tokio::time::Instant::now() < u => {}
+                    _ => return refuse(session_busy()),
+                }
+                tokio::select! {
+                    _ = tokio::time::sleep(SLOT_POLL) => {}
+                    _ = fired(&mut cancel) => return refuse(Refusal::new(ErrorCode::Cancelled, "cancelled")),
+                }
+            }
+            Some(SessionSlot { agent: self, pair })
+        };
+
         let session = tokio::select! {
-            s = self.ssh.connect_for_agent(&server, &user) => s,
+            s = async {
+                if fresh { self.ssh.open_for_agent(&server, &user).await } else { self.ssh.connect_for_agent(&server, &user).await }
+            } => s,
             _ = fired(&mut cancel) => return refuse(Refusal::new(ErrorCode::Cancelled, "cancelled")),
         };
         let session = match session {
@@ -164,9 +214,20 @@ impl Agent {
         lock(&self.running).insert(id, (info, stop_tx));
         self.emit_running();
         let row = self.log.run(&server.code, "AGENT", msg!("Команда ИИ-агента · {u}", u = user));
-        let result = run_on(&session, &command, stdin, timeout, conn, stop).await;
+        let result = run_on(&session, &command, stdin, timeout, no_limit, conn, stop).await;
         lock(&self.running).remove(&id);
         self.emit_running();
+        if fresh {
+            // After a stop the kill of the process group runs on this connection: it gets time.
+            let linger = matches!(result, Ok(Event::Exit { timed_out: true, .. } | Event::Exit { stopped: true, .. }) | Err(_));
+            let s = session.clone();
+            tauri::async_runtime::spawn(async move {
+                if linger {
+                    tokio::time::sleep(FRESH_LINGER).await;
+                }
+                s.close().await;
+            });
+        }
 
         match &result {
             Ok(Event::Exit { code, signal, ms, timed_out, stopped, orphaned, .. }) => {
@@ -250,23 +311,89 @@ impl Mark {
     }
 }
 
-/// Output up to the per-stream limit, sent in chunks; the rest is counted.
+/// The command's stdin: none, a short text (MCP, protocol 1) or a stream from kite-cli.
+pub(super) enum Stdin {
+    None,
+    Text(String),
+    Stream(mpsc::Receiver<StdinMsg>),
+}
+
+/// How the stdin stream ended.
+enum Fed {
+    Eof,
+    TooLarge,
+    /// The client or the channel went away: the cancel or the channel's end says the rest.
+    Gone,
+}
+
+/// Streamed stdin into the channel. The channel's writer waits for the SSH window, so a command
+/// that reads slowly holds the client back instead of filling memory.
+async fn feed_stdin(w: impl AsyncWrite + Send + 'static, mut rx: mpsc::Receiver<StdinMsg>) -> Fed {
+    let mut w = Box::pin(w);
+    while let Some(m) = rx.recv().await {
+        match m {
+            StdinMsg::Data(b) => {
+                if w.write_all(&b).await.is_err() {
+                    return Fed::Gone;
+                }
+            }
+            StdinMsg::Eof => {
+                let _ = w.shutdown().await;
+                return Fed::Eof;
+            }
+            StdinMsg::TooLarge => return Fed::TooLarge,
+        }
+    }
+    Fed::Gone
+}
+
+/// Output sent in chunks. With the cap, up to [`proto::MAX_STREAM`] a stream and the rest counted;
+/// without it, everything, at the pace the client takes it (see [`Conn::send_held`]).
 #[derive(Default)]
 struct Out {
     kept: [u64; 2],
     skipped: [u64; 2],
+    no_limit: bool,
+    /// The client stopped taking output: the rest is counted, the command is stopped.
+    stalled: bool,
+    gone: bool,
 }
 
 impl Out {
-    fn push(&mut self, conn: &Conn, stream: Stream, data: &[u8]) {
+    async fn push(&mut self, conn: &Conn, stream: Stream, data: &[u8]) {
         let i = stream as usize;
-        let room = proto::MAX_STREAM.saturating_sub(self.kept[i]) as usize;
-        let take = data.len().min(room);
-        self.kept[i] += take as u64;
-        self.skipped[i] += (data.len() - take) as u64;
-        for c in data[..take].chunks(proto::CHUNK) {
-            conn.send(Event::Out { stream, data: proto::b64_encode(c) });
+        if !self.no_limit {
+            let room = proto::MAX_STREAM.saturating_sub(self.kept[i]) as usize;
+            let take = data.len().min(room);
+            self.kept[i] += take as u64;
+            self.skipped[i] += (data.len() - take) as u64;
+            for c in data[..take].chunks(proto::CHUNK) {
+                conn.send(Event::Out { stream, data: proto::b64_encode(c) });
+            }
+            return;
         }
+        let mut sent = 0;
+        if !self.stalled && !self.gone {
+            for c in data.chunks(proto::CHUNK) {
+                match conn.send_held(Event::Out { stream, data: proto::b64_encode(c) }, c.len()).await {
+                    Sent::Ok => sent += c.len(),
+                    Sent::Stalled => {
+                        self.stalled = true;
+                        break;
+                    }
+                    Sent::Gone => {
+                        self.gone = true;
+                        break;
+                    }
+                }
+            }
+        }
+        self.kept[i] += sent as u64;
+        self.skipped[i] += (data.len() - sent) as u64;
+    }
+
+    fn halted(&self) -> bool {
+        self.stalled || self.gone
     }
 }
 
@@ -300,8 +427,9 @@ fn kill_group(session: Arc<Session>, pid: u32) {
 async fn run_on(
     session: &Arc<Session>,
     command: &str,
-    stdin: Option<String>,
-    timeout: u32,
+    stdin: Stdin,
+    timeout: Option<Duration>,
+    no_limit: bool,
     conn: &Conn,
     mut stop: watch::Receiver<bool>,
 ) -> Result<Event, Refusal> {
@@ -311,30 +439,57 @@ async fn run_on(
     let mark = format!("KITE-{} ", nonce());
     let script = format!("printf '{mark}%s\\n' \"$$\" >&2\nexec \"${{SHELL:-/bin/sh}}\" -c {}", sh_quote(command));
     ch.exec(true, login_line(&script)).await.map_err(exec_err)?;
-    if let Some(text) = stdin {
-        ch.data(text.as_bytes()).await.map_err(exec_err)?;
-    }
-    ch.eof().await.map_err(exec_err)?;
+    // A stream is fed from a task of its own while the output is read here: a command that writes
+    // as it reads (`tee`) never waits on itself. The timeout counts from the end of stdin.
+    let mut feed = match stdin {
+        Stdin::Stream(rx) => Some(tokio::spawn(feed_stdin(ch.make_writer(), rx))),
+        other => {
+            if let Stdin::Text(text) = other {
+                ch.data(text.as_bytes()).await.map_err(exec_err)?;
+            }
+            ch.eof().await.map_err(exec_err)?;
+            None
+        }
+    };
+    let _feed = feed.as_ref().map(|f| AbortOnDrop(f.abort_handle()));
     conn.send(Event::Started);
 
     let mut mark = Mark::new(mark);
-    let mut out = Out::default();
+    let mut out = Out { no_limit, ..Default::default() };
     let mut pid: Option<u32> = None;
     let (mut code, mut signal) = (None, None);
-    let (mut timed_out, mut stopped, mut orphaned, mut confirmed) = (false, false, false, false);
+    let (mut timed_out, mut stopped, mut orphaned, mut confirmed, mut too_large) = (false, false, false, false, false);
     let mut cancel = conn.cancel.clone();
-    let deadline = tokio::time::sleep(Duration::from_secs(timeout.into()));
+    let deadline = tokio::time::sleep(timeout.unwrap_or(Duration::ZERO));
     tokio::pin!(deadline);
+    let mut armed = timeout.is_some() && feed.is_none();
     let mut grace: Option<tokio::time::Instant> = None;
     loop {
         let why = tokio::select! {
+            fed = async { feed.as_mut().expect("guarded").await }, if feed.is_some() => {
+                feed = None;
+                match fed.unwrap_or(Fed::Gone) {
+                    Fed::Eof => {
+                        if let Some(t) = timeout {
+                            deadline.as_mut().reset(tokio::time::Instant::now() + t);
+                            armed = true;
+                        }
+                        continue;
+                    }
+                    Fed::TooLarge if grace.is_none() => {
+                        too_large = true;
+                        'b'
+                    }
+                    _ => continue,
+                }
+            }
             m = ch.wait() => {
                 match m {
-                    Some(ChannelMsg::Data { data }) => out.push(conn, Stream::Stdout, &data),
+                    Some(ChannelMsg::Data { data }) => out.push(conn, Stream::Stdout, &data).await,
                     Some(ChannelMsg::ExtendedData { data, ext: 1 }) => {
                         let (pass, seen) = mark.feed(&data);
                         pid = pid.or(seen);
-                        out.push(conn, Stream::Stderr, &pass);
+                        out.push(conn, Stream::Stderr, &pass).await;
                     }
                     Some(ChannelMsg::Success) => confirmed = true,
                     Some(ChannelMsg::Failure) if !confirmed => {
@@ -346,9 +501,10 @@ async fn run_on(
                     Some(ChannelMsg::Close) | None => break,
                     _ => {}
                 }
-                continue;
+                // The client stopped taking output: the command stops, the exit says `stalled`.
+                if out.halted() && grace.is_none() { 'l' } else { continue }
             }
-            _ = &mut deadline, if grace.is_none() => 't',
+            _ = &mut deadline, if armed && grace.is_none() => 't',
             _ = fired(&mut cancel), if grace.is_none() => 's',
             _ = fired(&mut stop), if grace.is_none() => 's',
             _ = tokio::time::sleep_until(grace.unwrap_or_else(tokio::time::Instant::now)), if grace.is_some() => {
@@ -364,9 +520,23 @@ async fn run_on(
         }
         grace = Some(tokio::time::Instant::now() + if orphaned { Duration::ZERO } else { STOP_GRACE });
     }
+    drop(_feed);
+    if too_large {
+        return Err(Refusal::new(ErrorCode::TooLarge, "stdin over 1 GiB; the command was stopped"));
+    }
     let rest = mark.finish();
-    out.push(conn, Stream::Stderr, &rest);
-    Ok(Event::Exit { code, signal, ms: started.elapsed().as_millis() as u64, timed_out, stopped, orphaned, skipped: out.skipped })
+    out.push(conn, Stream::Stderr, &rest).await;
+    let ms = started.elapsed().as_millis() as u64;
+    Ok(Event::Exit { code, signal, ms, timed_out, stopped, orphaned, skipped: out.skipped, stalled: out.stalled })
+}
+
+/// Aborts a task when dropped: a stdin feed must not outlive its command, whatever way it ends.
+struct AbortOnDrop(tokio::task::AbortHandle);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 #[cfg(test)]

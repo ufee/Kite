@@ -378,6 +378,9 @@ export const EN: Record<string, string> = {
   'Отклонить': 'Deny', 'Без ответа запрос будет отклонён': 'Without an answer the request is denied',
   'Разрешить на 30 минут': 'Allow for 30 minutes', 'Этот сервер и пользователь, любой агент, пока Kite открыт': 'This server and user, any agent, while Kite is open',
   'Выполнить': 'Run', 'Добавить {n}': 'Add {n}', 'Команды агентов остановлены': 'Agent commands stopped', 'Добавлено серверов: {n}': 'Servers added: {n}', 'ИИ-агент добавил серверов: {n}': 'The AI agent added servers: {n}',
+  'ИИ-агент просит изменить сервер': 'An AI agent asks to change a server', 'Изменить': 'Change', 'ИИ-агент изменил {c}': 'The AI agent changed {c}',
+  'Открытые сессии сервера закроются. Ключ нового адреса Kite проверит при первом входе.': 'Open sessions to the server will close. Kite checks the host key of the new address at the first login.',
+  'И поток на вход команды, размер неизвестен': 'And a stream on the command input, size unknown',
   'Агент: {n}': 'Agent: {n}', 'Остановить все': 'Stop all',
   'Канал для ИИ-агентов не открылся': 'The AI agent channel did not open', 'Команда ИИ-агента · {u}': 'AI agent command · {u}', 'код {c} · {ms} мс': 'code {c} · {ms} ms',
 };

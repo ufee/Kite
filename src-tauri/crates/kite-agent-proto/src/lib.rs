@@ -19,20 +19,27 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 /// Wire version. The gateway takes this one and the one before it.
-pub const PROTO: u32 = 1;
+///
+/// 2 added server ids, `update`, streamed stdin ([`Request::StdinData`]), output without the
+/// [`MAX_STREAM`] cap, waiting for a slot, separate connections and `timeout: 0` for the CLI.
+pub const PROTO: u32 = 2;
 /// Largest frame either side sends or takes.
 pub const MAX_FRAME: usize = 256 * 1024;
 /// Largest command, in bytes.
 pub const MAX_COMMAND: usize = 16 * 1024;
 /// Largest stdin text, in bytes.
 pub const MAX_STDIN: usize = 64 * 1024;
+/// Largest streamed stdin, in bytes.
+pub const MAX_STDIN_STREAM: u64 = 1 << 30;
+/// Stdin bytes per [`Request::StdinData`] frame.
+pub const STDIN_CHUNK: usize = 128 * 1024;
 /// Output kept per stream; the rest is read and counted, never sent.
 pub const MAX_STREAM: u64 = 16 << 20;
 /// Output bytes per `out` frame (base64 makes them a third bigger).
 pub const CHUNK: usize = 48 * 1024;
 pub const DEFAULT_TIMEOUT: u32 = 60;
 pub const MAX_TIMEOUT: u32 = 600;
-/// Calls served at once; more connections are closed unanswered.
+/// Calls served at once; more connections get a `busy` error.
 pub const MAX_CONNECTIONS: usize = 8;
 /// The hello must arrive within this many milliseconds.
 pub const HELLO_MS: u64 = 2000;
@@ -80,21 +87,74 @@ pub enum Request {
     },
     Servers,
     Groups,
-    Run {
-        /// Server code as Kite shows it.
-        server: String,
-        /// One of the server's users; its default user when absent.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        user: Option<String>,
-        command: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        stdin: Option<String>,
-        /// Seconds, [`DEFAULT_TIMEOUT`] when absent, at most [`MAX_TIMEOUT`].
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        timeout: Option<u32>,
-    },
+    Run(RunCall),
     /// Servers in Kite's import format, all new, into one existing group.
-    Add { json: String, group: String },
+    Add {
+        json: String,
+        group: String,
+    },
+    /// Changes named fields of one server card. Proto 2.
+    Update(UpdateCall),
+    /// A piece of streamed stdin, after [`Event::Started`] of a `run` with `stdin_stream`.
+    StdinData {
+        /// Base64, at most [`STDIN_CHUNK`] bytes.
+        data: String,
+    },
+    /// The streamed stdin ended.
+    StdinEof,
+}
+
+fn is_false(v: &bool) -> bool {
+    !v
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+pub struct RunCall {
+    /// Server code as Kite shows it; may be empty when `id` is given.
+    #[serde(default)]
+    pub server: String,
+    /// The card's id instead of its code: survives a rename. Proto 2.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// One of the server's users; its default user when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user: Option<String>,
+    pub command: String,
+    /// Stdin text, at most [`MAX_STDIN`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stdin: Option<String>,
+    /// Seconds, [`DEFAULT_TIMEOUT`] when absent, at most [`MAX_TIMEOUT`]. For the CLI on proto 2,
+    /// 0 means no limit, and the time counts from the end of streamed stdin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout: Option<u32>,
+    /// Stdin comes as [`Request::StdinData`] frames and [`Request::StdinEof`]. CLI, proto 2.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub stdin_stream: bool,
+    /// Output is sent whole, without the [`MAX_STREAM`] cap. CLI, proto 2.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub no_limit: bool,
+    /// Seconds to wait for a free command slot instead of a `busy` error. CLI, proto 2.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait_slot: Option<u32>,
+    /// Runs over a connection of its own, closed after the command. CLI, proto 2.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub fresh: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+pub struct UpdateCall {
+    /// Server code; may be empty when `id` is given.
+    #[serde(default)]
+    pub server: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
+    /// A user added to the card; existing users and the default one stay.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub add_user: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
@@ -107,6 +167,9 @@ pub enum Stream {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ServerInfo {
+    /// Stable id of the card: stays when the code changes. Proto 2.
+    #[serde(default)]
+    pub id: String,
     pub code: String,
     pub group: String,
     pub description: String,
@@ -115,6 +178,12 @@ pub struct ServerInfo {
     pub users: Vec<String>,
     pub default_user: String,
     pub mode: Mode,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct CardId {
+    pub code: String,
+    pub id: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -202,9 +271,21 @@ pub enum Event {
         /// Bytes over [`MAX_STREAM`] read and dropped: stdout, stderr.
         #[serde(default)]
         skipped: [u64; 2],
+        /// Stopped because the client did not take the output for too long. Proto 2.
+        #[serde(default, skip_serializing_if = "is_false")]
+        stalled: bool,
     },
     Added {
         codes: Vec<String>,
+        /// The added cards: code and id. Proto 2.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        servers: Vec<CardId>,
+    },
+    /// The card after `update`; `changed` is empty when nothing had to change. Proto 2.
+    Updated {
+        code: String,
+        id: String,
+        changed: Vec<String>,
     },
     Error {
         code: ErrorCode,
@@ -283,13 +364,27 @@ pub fn b64_encode(data: &[u8]) -> String {
     out
 }
 
+/// Byte → 6-bit value, 0xff for bytes outside the alphabet.
+const B64_REV: [u8; 256] = {
+    let mut t = [0xffu8; 256];
+    let mut i = 0;
+    while i < 64 {
+        t[B64[i] as usize] = i as u8;
+        i += 1;
+    }
+    t
+};
+
 pub fn b64_decode(text: &str) -> Option<Vec<u8>> {
     let s = text.trim_end_matches('=').as_bytes();
     let mut out = Vec::with_capacity(s.len() * 3 / 4);
     let (mut acc, mut bits) = (0u32, 0u32);
     for &b in s {
-        let v = B64.iter().position(|&x| x == b)? as u32;
-        acc = (acc << 6) | v;
+        let v = B64_REV[b as usize];
+        if v == 0xff {
+            return None;
+        }
+        acc = (acc << 6) | u32::from(v);
         bits += 6;
         if bits >= 8 {
             bits -= 8;
@@ -357,7 +452,7 @@ mod tests {
 
     #[test]
     fn frames_round_trip_and_stop_at_the_limit() {
-        let req = Request::Run { server: "web1".into(), user: None, command: "uptime".into(), stdin: None, timeout: Some(5) };
+        let req = Request::Run(RunCall { server: "web1".into(), command: "uptime".into(), timeout: Some(5), ..Default::default() });
         let bytes = encode(&req).unwrap();
         let back: Request = read_frame(&mut bytes.as_slice()).unwrap().unwrap();
         assert_eq!(back, req);
@@ -375,7 +470,24 @@ mod tests {
         assert_eq!(ev, serde_json::json!({ "ev": "error", "code": "host_check_off", "message": "x" }));
         assert_eq!(serde_json::to_value(Mode::Ask30).unwrap(), "ask30");
         let run: Request = serde_json::from_str(r#"{"op":"run","server":"a","command":"id"}"#).unwrap();
-        assert!(matches!(run, Request::Run { user: None, stdin: None, timeout: None, .. }));
+        assert_eq!(run, Request::Run(RunCall { server: "a".into(), command: "id".into(), ..Default::default() }));
+        // A proto 1 client sees the run frame it always sent.
+        let v1 = serde_json::to_value(Request::Run(RunCall { server: "a".into(), command: "id".into(), ..Default::default() })).unwrap();
+        assert_eq!(v1, serde_json::json!({ "op": "run", "server": "a", "command": "id" }));
+        let upd: Request = serde_json::from_str(r#"{"op":"update","id":"s1","add_user":"deploy"}"#).unwrap();
+        assert_eq!(upd, Request::Update(UpdateCall { id: Some("s1".into()), add_user: Some("deploy".into()), ..Default::default() }));
+        assert_eq!(serde_json::to_value(Request::StdinEof).unwrap(), serde_json::json!({ "op": "stdin_eof" }));
+        // Old clients read new events: unknown fields are ignored.
+        let added = serde_json::to_value(Event::Added { codes: vec!["a".into()], servers: vec![] }).unwrap();
+        assert_eq!(added, serde_json::json!({ "ev": "added", "codes": ["a"] }));
+        let exit: Event = serde_json::from_str(r#"{"ev":"exit","code":0,"ms":1,"skipped":[0,0]}"#).unwrap();
+        assert!(matches!(exit, Event::Exit { stalled: false, .. }));
+    }
+
+    #[test]
+    fn stdin_chunk_fits_a_frame() {
+        let req = Request::StdinData { data: b64_encode(&vec![0xffu8; STDIN_CHUNK]) };
+        assert!(encode(&req).is_ok());
     }
 
     #[test]

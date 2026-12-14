@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use kite_agent_proto::{self as proto, ClientKind, Event, Request, Stream};
+use kite_agent_proto::{self as proto, ClientKind, Event, Request, RunCall, Stream};
 use serde_json::{json, Value};
 
 use crate::conn::{self, Conn, Fail};
@@ -295,8 +295,8 @@ fn tool(name: &str, args: &Value, agent: &str, call: &Call) -> (String, bool) {
             let Some(servers) = args.get("servers").filter(|s| s.is_array()) else { return ("servers must be an array".into(), true) };
             let json = json!({ "version": 1, "servers": servers }).to_string();
             match conn.call(&Request::Add { json, group: group.to_owned() }) {
-                Ok(Event::Added { codes }) if codes.is_empty() => ("The person added none of them.".into(), false),
-                Ok(Event::Added { codes }) => (format!("Added to {group}: {}", codes.join(", ")), false),
+                Ok(Event::Added { codes, .. }) if codes.is_empty() => ("The person added none of them.".into(), false),
+                Ok(Event::Added { codes, .. }) => (format!("Added to {group}: {}", codes.join(", ")), false),
                 Ok(Event::Error { code, message }) => (conn::refusal(code, &message), true),
                 Ok(_) => ("unexpected answer from Kite".into(), true),
                 Err(e) => failed(e, call),
@@ -319,7 +319,7 @@ fn run(conn: Conn, args: &Value, call: &Call) -> (String, bool) {
         },
     };
     let budget = args.get("max_output").and_then(Value::as_u64).map_or(DEFAULT_OUTPUT, |b| (b as usize).clamp(1024, MAX_OUTPUT));
-    let req = Request::Run { server, user: text("user"), command, stdin: text("stdin"), timeout };
+    let req = Request::Run(RunCall { server, user: text("user"), command, stdin: text("stdin"), timeout, ..Default::default() });
     let (mut so, mut se) = (Keep::new(budget), Keep::new(budget));
     let done = match crate::run_call(conn, &req, |s, data| match s {
         Stream::Stdout => so.push(data),

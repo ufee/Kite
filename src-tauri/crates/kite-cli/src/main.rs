@@ -8,7 +8,7 @@ mod mcp;
 use std::io::{Read, Write};
 use std::process::ExitCode;
 
-use kite_agent_proto::{self as proto, ClientKind, ErrorCode, Event, GroupInfo, Request, ServerInfo, Stream};
+use kite_agent_proto::{self as proto, ClientKind, ErrorCode, Event, GroupInfo, Request, RunCall, ServerInfo, Stream, UpdateCall};
 
 use conn::{Conn, Fail};
 
@@ -18,15 +18,25 @@ const HELP: &str = "\
 kite-cli — Kite for AI agents: servers and commands through the running Kite.
 
 Usage:
-  kite-cli servers [--json]                 servers agents may see, with their groups
+  kite-cli servers [--json]                 servers agents may see, with their groups and ids
   kite-cli groups [--json]                  groups agents may see
-  kite-cli run <server> [options] -- <command…>
+  kite-cli run (<server> | --id <id>) [options] -- <command…>
       --user <name>        one of the server's users (default: its default user)
-      --timeout <seconds>  1–600, default 60
-      --stdin              pass this program's stdin to the command (up to 64 KiB of text)
-  kite-cli add --group <name> [--file <path>]
+      --timeout <seconds>  default 60; 0 for no limit (counted from the end of stdin)
+      --stdin              stream this program's stdin to the command (binary, up to 1 GiB)
+      --no-limit           all output, at the pace it is read (default: 16 MiB per stream)
+      --ssh-exit           exit codes as ssh: the command's own, 255 for any failure of
+                           Kite or the connection (reason on stderr as `kite: …`); implies --no-limit
+      --wait-slot <sec>    wait this long for a free slot instead of failing with busy
+      --fresh              a connection of its own for this command, closed after it
+  kite-cli add --group <name> [--file <path>] [--json]
                            add servers (Kite's import JSON, from the file or stdin);
                            Kite shows them to the person before saving
+  kite-cli update (<server> | --id <id>) [--host <host>] [--port <port>] [--add-user <name>] [--json]
+                           change the address or port of a server, or add a user to it;
+                           nothing else on the card changes
+
+A server's id (servers --json) stays when its code is renamed.
   kite-cli mcp             MCP server over stdio
   kite-cli skill [--install [claude|agents]]
                            print the agent skill, or install it: claude (default) for
@@ -61,6 +71,7 @@ fn main() -> ExitCode {
         "groups" => list(&agent, args.iter().any(|a| a == "--json"), true),
         "run" => run(&agent, args),
         "add" => add(&agent, args),
+        "update" => update(&agent, args),
         // Over MCP the client names itself in initialize, unless --agent says otherwise.
         "mcp" => mcp::serve(named),
         "skill" => skill(&args),
@@ -96,13 +107,25 @@ fn take_opt(args: &mut Vec<String>, name: &str) -> Option<String> {
 
 fn fail(e: &Fail) -> ExitCode {
     eprintln!("kite-cli: {e}");
-    ExitCode::from(if matches!(e, Fail::NotRunning) { code::NOT_RUNNING } else { code::FAILED })
+    ExitCode::from(fail_code(e))
+}
+
+fn fail_code(e: &Fail) -> u8 {
+    match e {
+        Fail::NotRunning => code::NOT_RUNNING,
+        Fail::Refused(c, _) => refusal_code(*c),
+        _ => code::FAILED,
+    }
+}
+
+fn refusal_code(code: ErrorCode) -> u8 {
+    let failed = matches!(code, ErrorCode::Connect | ErrorCode::Exec | ErrorCode::Internal | ErrorCode::Proto);
+    if failed { code::FAILED } else { code::REFUSED }
 }
 
 fn refused(code: ErrorCode, message: &str) -> ExitCode {
     eprintln!("kite-cli: {}", conn::refusal(code, message));
-    let failed = matches!(code, ErrorCode::Connect | ErrorCode::Exec | ErrorCode::Internal | ErrorCode::Proto);
-    ExitCode::from(if failed { code::FAILED } else { code::REFUSED })
+    ExitCode::from(refusal_code(code))
 }
 
 fn call(agent: &str, r: &Request) -> Result<Event, Fail> {
@@ -177,18 +200,29 @@ pub struct Done {
     pub stopped: bool,
     pub orphaned: bool,
     pub skipped: [u64; 2],
+    pub stalled: bool,
 }
 
 /// Runs a command, handing output to `out` as it comes.
-pub fn run_call(conn: Conn, req: &Request, mut out: impl FnMut(Stream, &[u8])) -> Result<Result<Done, (ErrorCode, String)>, Fail> {
-    let mut conn = conn;
+pub fn run_call(conn: Conn, req: &Request, out: impl FnMut(Stream, &[u8])) -> Result<Result<Done, (ErrorCode, String)>, Fail> {
+    run_events(conn, req, |_| {}, out)
+}
+
+/// [`run_call`] with a hook for the `started` event: the command runs, stdin may go.
+fn run_events(
+    mut conn: Conn,
+    req: &Request,
+    mut started: impl FnMut(&Conn),
+    mut out: impl FnMut(Stream, &[u8]),
+) -> Result<Result<Done, (ErrorCode, String)>, Fail> {
     conn.send(req)?;
     loop {
         match conn.next()? {
-            Some(Event::Pending | Event::Started) => {}
+            Some(Event::Pending) => {}
+            Some(Event::Started) => started(&conn),
             Some(Event::Out { stream, data }) => out(stream, &proto::b64_decode(&data).unwrap_or_default()),
-            Some(Event::Exit { code, signal, ms, timed_out, stopped, orphaned, skipped }) => {
-                return Ok(Ok(Done { code, signal, ms, timed_out, stopped, orphaned, skipped }));
+            Some(Event::Exit { code, signal, ms, timed_out, stopped, orphaned, skipped, stalled }) => {
+                return Ok(Ok(Done { code, signal, ms, timed_out, stopped, orphaned, skipped, stalled }));
             }
             Some(Event::Error { code, message }) => return Ok(Err((code, message))),
             Some(_) => {}
@@ -197,73 +231,141 @@ pub fn run_call(conn: Conn, req: &Request, mut out: impl FnMut(Stream, &[u8])) -
     }
 }
 
+/// This program's stdin to the command, as it comes, then its end. A read error ends the program
+/// instead: an end of stdin would tell the command its input is whole when it is not.
+fn pump_stdin(mut w: conn::Stream, ssh_exit: bool) {
+    let mut buf = vec![0u8; proto::STDIN_CHUNK];
+    let mut stdin = std::io::stdin().lock();
+    loop {
+        let n = match stdin.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => {
+                let _ = kite_fail(ssh_exit, &format!("stdin: {e}"), code::FAILED);
+                std::process::exit(if ssh_exit { SSH_FAIL.into() } else { code::FAILED.into() });
+            }
+        };
+        // Kite closed the call: the main thread reads why.
+        if proto::write_frame(&mut w, &Request::StdinData { data: proto::b64_encode(&buf[..n]) }).is_err() {
+            return;
+        }
+    }
+    let _ = proto::write_frame(&mut w, &Request::StdinEof);
+}
+
+/// `--ssh-exit`: Kite's own failures end with 255, as ssh's do, the reason on one stderr line.
+const SSH_FAIL: u8 = 255;
+
+fn kite_fail(ssh_exit: bool, line: &str, code: u8) -> ExitCode {
+    if ssh_exit {
+        eprintln!("kite: {line}");
+        ExitCode::from(SSH_FAIL)
+    } else {
+        eprintln!("kite-cli: {line}");
+        ExitCode::from(code)
+    }
+}
+
+/// Opens the call; with `--wait-slot` a full gateway is tried again until the time is up.
+fn open_waiting(agent: &str, wait: Option<u32>) -> Result<Conn, Fail> {
+    let until = wait.map(|s| std::time::Instant::now() + std::time::Duration::from_secs(s.into()));
+    loop {
+        match Conn::open(ClientKind::Cli, agent) {
+            Err(e) if e.busy() && until.is_some_and(|u| std::time::Instant::now() < u) => {
+                std::thread::sleep(std::time::Duration::from_millis(500));
+            }
+            r => return r,
+        }
+    }
+}
+
 fn run(agent: &str, mut args: Vec<String>) -> ExitCode {
     let user = take_opt(&mut args, "--user");
     let timeout = match take_opt(&mut args, "--timeout").map(|t| t.parse::<u32>()) {
         None => None,
-        Some(Ok(t)) if (1..=proto::MAX_TIMEOUT).contains(&t) => Some(t),
-        Some(_) => return usage("--timeout takes 1 to 600 seconds"),
+        Some(Ok(t)) => Some(t),
+        Some(_) => return usage("--timeout takes seconds, 0 for no limit"),
     };
+    let wait_slot = match take_opt(&mut args, "--wait-slot").map(|t| t.parse::<u32>()) {
+        None => None,
+        Some(Ok(t)) => Some(t),
+        Some(_) => return usage("--wait-slot takes seconds"),
+    };
+    let card = take_opt(&mut args, "--id");
     let dashes = args.iter().position(|a| a == "--");
-    let with_stdin = args[..dashes.unwrap_or(args.len())].iter().any(|a| a == "--stdin");
+    const FLAGS: [&str; 4] = ["--stdin", "--no-limit", "--ssh-exit", "--fresh"];
+    let flag = |name: &str| args[..dashes.unwrap_or(args.len())].iter().any(|a| a == name);
+    let (with_stdin, ssh_exit, fresh) = (flag("--stdin"), flag("--ssh-exit"), flag("--fresh"));
+    // ssh has no cap on output: with its exit codes, none here either.
+    let no_limit = flag("--no-limit") || ssh_exit;
+    let plain = |a: &&String| !FLAGS.contains(&a.as_str());
     let (head, command) = match dashes {
         Some(at) => (args[..at].to_vec(), args[at + 1..].join(" ")),
-        None => (args.iter().take(1).cloned().collect(), args.iter().skip(1).filter(|a| *a != "--stdin").cloned().collect::<Vec<_>>().join(" ")),
+        None if card.is_some() => (Vec::new(), args.iter().filter(plain).cloned().collect::<Vec<_>>().join(" ")),
+        None => (args.iter().take(1).cloned().collect(), args.iter().skip(1).filter(plain).cloned().collect::<Vec<_>>().join(" ")),
     };
-    let Some(server) = head.into_iter().find(|a| a != "--stdin") else { return usage("run needs a server") };
+    let server = head.iter().find(plain).cloned().unwrap_or_default();
+    if server.is_empty() && card.is_none() {
+        return usage("run needs a server or --id");
+    }
     if command.trim().is_empty() {
         return usage("run needs a command after --");
     }
-    let stdin = if with_stdin {
-        let mut text = String::new();
-        if std::io::stdin().take(proto::MAX_STDIN as u64 + 1).read_to_string(&mut text).is_err() {
-            return usage("--stdin takes UTF-8 text");
-        }
-        if text.len() > proto::MAX_STDIN {
-            return usage("--stdin takes up to 64 KiB");
-        }
-        Some(text)
-    } else {
-        None
-    };
-    let conn = match Conn::open(ClientKind::Cli, agent) {
+    let conn = match open_waiting(agent, wait_slot) {
         Ok(c) => c,
-        Err(e) => return fail(&e),
+        Err(e) => return kite_fail(ssh_exit, &e.to_string(), fail_code(&e)),
     };
-    let req = Request::Run { server, user, command, stdin, timeout };
+    let req = Request::Run(RunCall { server, id: card, user, command, timeout, stdin_stream: with_stdin, no_limit, wait_slot, fresh, ..Default::default() });
     let (mut so, mut se) = (std::io::stdout().lock(), std::io::stderr().lock());
-    let res = run_call(conn, &req, |s, data| {
-        let _ = match s {
-            Stream::Stdout => so.write_all(data).and_then(|_| so.flush()),
-            Stream::Stderr => se.write_all(data).and_then(|_| se.flush()),
-        };
-    });
+    let mut pump = None;
+    let res = run_events(
+        conn,
+        &req,
+        |c| {
+            if with_stdin && pump.is_none() {
+                pump = c.writer().ok().map(|w| std::thread::spawn(move || pump_stdin(w, ssh_exit)));
+            }
+        },
+        |s, data| {
+            let _ = match s {
+                Stream::Stdout => so.write_all(data).and_then(|_| so.flush()),
+                Stream::Stderr => se.write_all(data).and_then(|_| se.flush()),
+            };
+        },
+    );
     drop((so, se));
+    // The pump may wait on stdin the command never read: it is left behind and ends with us.
+    drop(pump);
     match res {
-        Err(e) => fail(&e),
+        Err(e) => kite_fail(ssh_exit, &e.to_string(), code::FAILED),
+        Ok(Err((c, m))) if ssh_exit => kite_fail(true, &conn::refusal(c, &m), SSH_FAIL),
         Ok(Err((c, m))) => refused(c, &m),
-        Ok(Ok(d)) => {
-            if d.skipped.iter().any(|&n| n > 0) {
-                eprintln!("kite-cli: output over 16 MiB per stream was dropped ({} + {} bytes)", d.skipped[0], d.skipped[1]);
-            }
-            if d.timed_out || d.stopped {
-                let why = if d.timed_out { "timed out" } else { "stopped" };
-                let left = if d.orphaned { "; its processes may still run on the server" } else { "" };
-                eprintln!("kite-cli: the command {why}{left}");
-                return ExitCode::from(if d.timed_out { code::TIMEOUT } else { code::STOPPED });
-            }
-            match (d.code, d.signal) {
-                (Some(c), _) => ExitCode::from(c.min(255) as u8),
-                (None, Some(sig)) => {
-                    eprintln!("kite-cli: the command died of SIG{sig}");
-                    ExitCode::from(code::FAILED)
-                }
-                (None, None) => {
-                    eprintln!("kite-cli: the command ended without an exit status (connection lost?)");
-                    ExitCode::from(code::FAILED)
-                }
-            }
-        }
+        Ok(Ok(d)) => done_code(&d, ssh_exit),
+    }
+}
+
+/// The exit code of a finished command, and a stderr line when Kite cut or ended it.
+fn done_code(d: &Done, ssh_exit: bool) -> ExitCode {
+    let mut cut = false;
+    if d.stalled {
+        cut = true;
+        eprintln!("{}: output was not read for 30 s; Kite stopped the command", if ssh_exit { "kite" } else { "kite-cli" });
+    } else if d.skipped.iter().any(|&n| n > 0) {
+        cut = true;
+        eprintln!("{}: output over 16 MiB per stream was dropped ({} + {} bytes)", if ssh_exit { "kite" } else { "kite-cli" }, d.skipped[0], d.skipped[1]);
+    }
+    let left = if d.orphaned { "; its processes may still run on the server" } else { "" };
+    if d.timed_out || d.stopped {
+        let why = if d.timed_out { "timed out" } else { "stopped" };
+        return kite_fail(ssh_exit, &format!("the command {why}{left}"), if d.timed_out { code::TIMEOUT } else { code::STOPPED });
+    }
+    match (d.code, &d.signal) {
+        // Under ssh's codes a cut output is a failure of the transport, not the command's result.
+        (Some(_), _) if cut && ssh_exit => ExitCode::from(SSH_FAIL),
+        (Some(c), _) => ExitCode::from(c.min(255) as u8),
+        (None, Some(sig)) => kite_fail(ssh_exit, &format!("the command died of SIG{sig}"), code::FAILED),
+        (None, None) => kite_fail(ssh_exit, "the command ended without an exit status (connection lost?)", code::FAILED),
     }
 }
 
@@ -282,9 +384,56 @@ fn add(agent: &str, mut args: Vec<String>) -> ExitCode {
             t
         }
     };
+    let json_out = args.iter().any(|a| a == "--json");
     match call(agent, &Request::Add { json, group }) {
-        Ok(Event::Added { codes }) => {
-            println!("added: {}", codes.join(", "));
+        Ok(Event::Added { servers, .. }) if json_out => print_json(&servers),
+        Ok(Event::Added { codes, servers }) => {
+            let list: Vec<String> = if servers.is_empty() { codes } else { servers.iter().map(|s| format!("{} (id {})", s.code, s.id)).collect() };
+            println!("added: {}", list.join(", "));
+            ExitCode::SUCCESS
+        }
+        Ok(Event::Error { code, message }) => refused(code, &message),
+        Ok(_) => fail(&Fail::Io(std::io::Error::other("unexpected answer"))),
+        Err(e) => fail(&e),
+    }
+}
+
+/// The server a command names: `<code>` or `--id <id>`.
+fn target(args: &mut Vec<String>) -> (String, Option<String>) {
+    let id = take_opt(args, "--id");
+    let end = args.iter().position(|a| a == "--").unwrap_or(args.len());
+    let at = if id.is_some() { None } else { args[..end].iter().position(|a| !a.starts_with("--")) };
+    (at.map(|i| args.remove(i)).unwrap_or_default(), id)
+}
+
+fn update(agent: &str, mut args: Vec<String>) -> ExitCode {
+    let json_out = args.iter().any(|a| a == "--json");
+    let host = take_opt(&mut args, "--host");
+    let port = match take_opt(&mut args, "--port").map(|p| p.parse::<u16>()) {
+        None => None,
+        Some(Ok(p)) if p > 0 => Some(p),
+        Some(_) => return usage("--port takes 1 to 65535"),
+    };
+    let add_user = take_opt(&mut args, "--add-user");
+    let (server, id) = target(&mut args);
+    if server.is_empty() && id.is_none() {
+        return usage("update needs a server or --id");
+    }
+    if let Some(extra) = args.iter().find(|a| *a != "--json") {
+        return usage(&format!("update does not take {extra}"));
+    }
+    if host.is_none() && port.is_none() && add_user.is_none() {
+        return usage("update needs --host, --port or --add-user");
+    }
+    let req = Request::Update(UpdateCall { server, id, host, port, add_user });
+    match call(agent, &req) {
+        Ok(Event::Updated { code, id, changed }) if json_out => print_json(&serde_json::json!({ "code": code, "id": id, "changed": changed })),
+        Ok(Event::Updated { code, changed, .. }) if changed.is_empty() => {
+            println!("unchanged: {code}");
+            ExitCode::SUCCESS
+        }
+        Ok(Event::Updated { code, changed, .. }) => {
+            println!("updated: {code} ({})", changed.join(", "));
             ExitCode::SUCCESS
         }
         Ok(Event::Error { code, message }) => refused(code, &message),
@@ -395,6 +544,7 @@ mod tests {
     #[test]
     fn servers_print_grouped() {
         let s = |code: &str, group: &str| ServerInfo {
+            id: format!("id-{code}"),
             code: code.into(),
             group: group.into(),
             description: String::new(),
@@ -407,5 +557,36 @@ mod tests {
         let text = servers_text(&[s("a", "Web"), s("b", "Web")]);
         assert_eq!(text.matches("[Web]").count(), 1);
         assert!(text.contains("root@[::1]:22"));
+    }
+
+    #[test]
+    fn ssh_exit_turns_kite_failures_into_255() {
+        let done = |code: Option<u32>| Done { code, signal: None, ms: 1, timed_out: false, stopped: false, orphaned: false, skipped: [0, 0], stalled: false };
+        let ec = ExitCode::from;
+        // The command's own code passes through either way, 255 included.
+        assert_eq!(done_code(&done(Some(4)), true), ec(4));
+        assert_eq!(done_code(&done(Some(255)), false), ec(255));
+        // Kite cut or ended the command: its own codes, or 255 like ssh.
+        let timed = Done { timed_out: true, ..done(None) };
+        assert_eq!(done_code(&timed, false), ec(code::TIMEOUT));
+        assert_eq!(done_code(&timed, true), ec(SSH_FAIL));
+        let stopped = Done { stopped: true, ..done(None) };
+        assert_eq!(done_code(&stopped, false), ec(code::STOPPED));
+        let killed = Done { signal: Some("KILL".into()), ..done(None) };
+        assert_eq!(done_code(&killed, false), ec(code::FAILED));
+        assert_eq!(done_code(&killed, true), ec(SSH_FAIL));
+        // A cut output keeps the code in plain mode and fails the transport under ssh's codes.
+        let cut = Done { skipped: [1, 0], ..done(Some(0)) };
+        assert_eq!(done_code(&cut, false), ec(0));
+        assert_eq!(done_code(&cut, true), ec(SSH_FAIL));
+        let stalled = Done { stalled: true, ..done(Some(0)) };
+        assert_eq!(done_code(&stalled, true), ec(SSH_FAIL));
+    }
+
+    #[test]
+    fn busy_is_a_refusal_and_proto_a_failure() {
+        assert_eq!(fail_code(&Fail::NotRunning), code::NOT_RUNNING);
+        assert_eq!(fail_code(&Fail::Refused(ErrorCode::Busy, String::new())), code::REFUSED);
+        assert_eq!(fail_code(&Fail::Refused(ErrorCode::Proto, String::new())), code::FAILED);
     }
 }

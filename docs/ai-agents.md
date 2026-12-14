@@ -61,21 +61,27 @@ A portable Kite and an installed one keep apart: `kite-cli` talks to the Kite wh
 
 | CLI | MCP tool | What it does |
 |---|---|---|
-| `kite-cli servers [--json]` | `kite_servers` | Servers of visible groups: code, group, description, host, port, users, default user, the group's mode |
+| `kite-cli servers [--json]` | `kite_servers` | Servers of visible groups: id, code, group, description, host, port, users, default user, the group's mode |
 | `kite-cli groups [--json]` | | Visible groups in sidebar order, mode, number of servers |
-| `kite-cli run <server> [--user u] [--timeout s] [--stdin] -- <command…>` | `kite_run` | One command over SSH |
-| `kite-cli add --group <name> [--file path]` | `kite_add_servers` | Adds **new** servers in the [`servers.json`](servers-json.md) format; in the asking modes Kite shows them to you before saving |
+| `kite-cli run (<server> \| --id <id>) [options] -- <command…>` | `kite_run` | One command over SSH |
+| `kite-cli add --group <name> [--file path] [--json]` | `kite_add_servers` | Adds **new** servers in the [`servers.json`](servers-json.md) format; in the asking modes Kite shows them to you before saving |
+| `kite-cli update (<server> \| --id <id>) [--host h] [--port p] [--add-user name]` | | Changes a server's address or port, or adds a user to it; nothing else on the card changes |
 | `kite-cli mcp` | | stdio MCP server |
 | `kite-cli skill [--install [claude\|agents]]` | | Prints the skill, or installs it: `claude` (the default) for Claude Code, `agents` into `~/.agents/skills` for Codex, Cursor, Gemini CLI. The skill calls `kite-cli` by its full path: Kite does not put it on PATH |
 
+- A server is named by its code or by its id (`--id`, from `servers --json`). The id stays when you rename the code in Kite, so scripts that keep it go on working. A server in a hidden group is `not_found` either way.
 - `--user` takes only a user listed for that server; without it, the default user.
-- `--stdin` (MCP: `stdin`) sends up to 64 KB of text to the command: a script for `bash -s`, a config for `tee`. It saves the agent from shell quoting and is shown in the dialog with the command. The command itself is capped at 16 KB.
-- The timeout is 60 s by default, up to 600 s. On timeout or a stop (Ctrl+C in the CLI, a cancelled MCP request, the agent killed) Kite kills the command's whole process group on the server.
-- The CLI streams the output as it comes, up to 16 MB per stream. MCP output goes straight into the agent's context, so `kite_run` keeps the start and the end of it, 64 KB by default (`max_output`, 1 KB to 1 MB), with a `[… N bytes skipped …]` line in the middle.
+- `--stdin` streams this program's stdin to the command: binary, up to 1 GB, at the pace the command reads it, so memory stays flat (`tar c . | kite-cli run web1 --stdin -- 'tar x -C /srv/app'`). The dialog says a stream of unknown size goes with the command. MCP keeps `stdin` as up to 64 KB of text, shown in the dialog with the command. The command itself is capped at 16 KB.
+- The timeout is 60 s by default. The CLI takes any value, `0` for none, counted from the end of stdin; MCP keeps 1 to 600 s. On timeout or a stop (Ctrl+C in the CLI, a cancelled MCP request, the agent killed) Kite kills the command's whole process group on the server.
+- The CLI streams the output as it comes, up to 16 MB per stream; `--no-limit` lifts the cap and sends everything at the pace the client reads it. A client that reads nothing for 30 s gets the command stopped (`stalled`). While Kite waits for the client, the whole SSH connection waits too: for big output, add `--fresh`. MCP output goes straight into the agent's context, so `kite_run` keeps the start and the end of it, 64 KB by default (`max_output`, 1 KB to 1 MB), with a `[… N bytes skipped …]` line in the middle.
+- `--fresh` runs the command over a connection of its own, closed after it, instead of the shared session of that server and user.
+- `--wait-slot <s>` waits up to that long for a free place (4 agent commands, 2 per session, 8 calls to the gateway) instead of failing with `busy`.
+- `--ssh-exit` gives exit codes as `ssh` does, for scripts written for it: the command's own code, `255` for any failure on Kite's side or of the connection (refused, busy, timeout, stopped, a signal, cut output), with the reason on one stderr line, `kite: busy: …`. It implies `--no-limit`.
+- `update` changes only what you name. Users are only added; the default user stays. Nothing to change is a success with no write. In the asking modes Kite shows the change first. A new address or port closes the server's open sessions, drops 30-minute allowances, and the next login checks the host key as for a new server; the old address stays in `known_hosts`, as with an edit in Kite (the file is shared with ssh and git).
 - A command runs without a terminal, through the user's login shell. `sudo` with a password and interactive programs fail instead of hanging; the skill tells the agent to use `sudo -n` and non-interactive flags.
-- Not there on purpose: anything that returns a secret, changes settings, host keys, groups or existing servers, deletes a server, opens a terminal or copies files.
+- Not there on purpose: anything that returns a secret, changes settings, host keys or groups, changes a server beyond its address, port and users, deletes a server, opens a terminal or copies files with SFTP.
 
-Exit codes of `kite-cli`: `run` returns the command's own code; `124` timeout, `130` stopped, `2` usage, `3` Kite is not running, `4` refused or declined, `5` connection or channel error. A refusal is printed as `code: message`, for example `denied: declined in Kite`.
+Exit codes of `kite-cli`: `run` returns the command's own code; `124` timeout, `130` stopped, `2` usage, `3` Kite is not running, `4` refused or declined, `5` connection or channel error (with `--ssh-exit`: `255` for all of these). A refusal is printed as `code: message`, for example `denied: declined in Kite`.
 
 ## The confirmation dialog
 
@@ -85,12 +91,12 @@ Exit codes of `kite-cli`: `run` returns the command's own code; `124` timeout, `
 - **Run** is armed 1 s after the dialog appears and takes a click or Ctrl+Enter; Enter alone does nothing, so a keystroke meant for another window cannot approve a command. **Deny**; in the "30 minutes" mode also **Allow for 30 minutes**.
 - No answer in 2 minutes → denied. A window reloaded or shown from the tray asks again for the requests still waiting.
 
-For new servers the dialog lists them with the group they go to; **Add** saves them, codes already in Kite are never changed. In a No questions group, or with confirmation off, the servers are saved at once and Kite shows a notice.
+For new servers the dialog lists them with the group they go to; **Add** saves them, codes already in Kite are never changed. For a change of a server it shows the old and the new address and the user to add; **Change** saves it. In a No questions group, or with confirmation off, the servers are saved at once and Kite shows a notice.
 
 ## Seeing and stopping commands
 
 - While agent commands run, the status bar shows **Agent: N**; its tooltip lists the commands, a click stops them all.
-- Every call is written to `agent-log.jsonl` in the data folder (1 MB, two old files kept): time, agent, server, user, the command, the decision, exit code, duration. **Output is not stored. Commands are stored in plain text**, and a command may hold a password typed into it (`mysql -p…`).
+- Every call is written to `agent-log.jsonl` in the data folder (8 MB, two old files kept; readable by your OS user only): time, agent, server, user, the command, the decision, exit code, duration. **Output is not stored. Commands are stored in plain text**, and a command may hold a password typed into it (`mysql -p…`).
 
 ## What this protects against, and what not
 
@@ -101,7 +107,7 @@ What is protected for real:
 - **Secrets** never cross the gateway in either direction.
 - **Other OS users and the network**: a per-user pipe or socket, remote clients refused, nothing on TCP.
 - **Host keys**: agent commands run only on sessions whose host key was checked; a changed key is refused.
-- **Your own work**: an agent command never stalls the panes and terminals sharing its SSH connection.
+- **Your own work**: an agent command never stalls the panes and terminals sharing its SSH connection. The one exception is `--no-limit` output to a client that reads slowly, for up to 30 s; `--fresh` keeps even that off your connection.
 
 ## How it works
 
@@ -114,9 +120,9 @@ agent ─ stdio ─► kite-cli mcp ──────────────�
 - **One gateway, thin clients.** The running Kite holds the sessions, keys and the host key and passphrase dialogs, so the gateway lives there and speaks a small protocol of its own. `kite-cli` is a separate console program, synchronous, without tokio, Tauri or a WebView: it starts in milliseconds and keeps MCP parsing out of the process that holds the keys. MCP is written by hand (`initialize`, `ping`, `tools/list`, `tools/call`, `notifications/cancelled`; revisions 2024-11-05 to 2025-11-25).
 - **Not local HTTP**: a port on 127.0.0.1 is open to every local user and to web pages. A pipe and a unix socket are closed to other users by the OS.
 - **Transport.** Windows: the named pipe `\\.\pipe\kite-agent-<hash of the data folder>`, the first instance only, remote clients refused, access for the current user only; the client checks that the pipe's owner is its own user, so a squatter cannot pose as Kite. Linux and macOS: a socket in the user's runtime folder (`$XDG_RUNTIME_DIR`, `$TMPDIR` on macOS), the folder 0700, the socket 0600, the peer's uid checked on both ends. The listener is up only while agents are on.
-- **Protocol.** A frame is a 4-byte length (up to 256 KB) and a JSON object. The client sends `hello` within 2 s, then one call: `servers`, `groups`, `run` or `add`. `run` answers with `pending`, `started`, `out` (base64 chunks of stdout or stderr) and one `exit` or `error`. One connection is one call; closing it cancels the call. At most 8 connections at once.
+- **Protocol.** A frame is a 4-byte length (up to 256 KB) and a JSON object. The client sends `hello` within 2 s, then one call: `servers`, `groups`, `run`, `add` or `update`. `run` answers with `pending`, `started`, `out` (base64 chunks of stdout or stderr) and one `exit` or `error`. A `run` with a stdin stream sends `stdin_data` frames after `started` and one `stdin_eof`; the channel to the server takes them as its window allows, so a slow command holds the client back. One connection is one call; closing it cancels the call. At most 8 connections at once; one more gets a `busy` answer. Protocol 2 (ids, `update`, streams); Kite also takes protocol 1, so an older `kite-cli` keeps working, and an older Kite tells a newer `kite-cli` which versions they are.
 - **Order of a `run`.** Policy (agents on, the group visible and not List only, the user listed) → a snapshot of server, address, user and command, which is what the dialog shows and what runs → the dialog, unless No questions or an allowance → connect on the shared session of that server and user, or a new one through the usual login → check that the session still goes to the snapshot's address → exec. A refused call never connects.
-- **Exec.** A new channel per command, no PTY. The command starts as a session leader and prints its pid behind a one-time mark, cut from the output; a stop kills that process group (TERM, then KILL after 2 s) through a second channel. Every channel is read without waiting, whatever the client does, so the panes and terminals on the same connection never freeze. At most 2 agent commands per session and 4 in all; the rest wait.
+- **Exec.** A new channel per command, no PTY. The command starts as a session leader and prints its pid behind a one-time mark, cut from the output; a stop kills that process group (TERM, then KILL after 2 s) through a second channel. Every channel is read without waiting, whatever the client does, so the panes and terminals on the same connection never freeze. At most 2 agent commands per session and 4 in all; the rest get `busy`, or wait with `--wait-slot`. Without the cap on output (`--no-limit`), the channel is read at the pace the client takes it, up to 8 MB on the way: that is the one case where a slow client can hold up its connection, hence `--fresh`.
 - **Adding servers.** The gateway parses the JSON with the import parser (`store::import`), refuses codes already in Kite and asks the UI, which shows the dialog and saves `servers.json` itself: the list in memory and on disk never part.
 - **Updates.** A `kite-cli mcp` lives as long as the agent's session, so the Windows installer does not overwrite it: it renames the running `kite-cli.exe` aside, writes the new one and deletes the old at the next install or reboot. Nobody is asked to close anything.
 
