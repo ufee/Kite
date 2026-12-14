@@ -660,6 +660,14 @@ impl Ssh {
         self.open_session(&t, &method, HostMode::Ask).await
     }
 
+    /// A connection of its own for one agent command (`--fresh`): not pooled, no sidebar status, the
+    /// host key checked as for [`Self::connect_for_agent`]. The caller closes it after the command.
+    pub async fn open_for_agent(self: &Arc<Self>, server: &Server, user: &str) -> Result<Arc<Session>> {
+        let t = Self::target(server, user);
+        let method = Self::method_for(server, user).await?;
+        self.open_session(&t, &method, HostMode::Agent).await.map(|(s, _)| s)
+    }
+
     pub fn session_live(&self, server: &str, user: &str) -> Result<Arc<Session>> {
         match self.slots().get(&(server.to_owned(), user.to_owned())) {
             Some(Slot::Live { session, .. }) if !session.is_closed() => Ok(session.clone()),
