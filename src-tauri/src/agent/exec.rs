@@ -11,7 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use kite_agent_proto::{self as proto, ErrorCode, Event, Mode, Stream};
+use kite_agent_proto::{self as proto, ErrorCode, Event, Mode, RunCall, Stream};
 use russh::ChannelMsg;
 use tokio::sync::watch;
 
@@ -28,14 +28,6 @@ use crate::{
 const STOP_GRACE: Duration = Duration::from_secs(4);
 /// Stderr held back while looking for the pid mark.
 const MARK_WINDOW: usize = 8 * 1024;
-
-pub(super) struct RunRequest {
-    pub server: String,
-    pub user: Option<String>,
-    pub command: String,
-    pub stdin: Option<String>,
-    pub timeout: Option<u32>,
-}
 
 /// Counts the agent's commands on one session; frees its place when dropped.
 struct SessionSlot<'a> {
@@ -56,8 +48,8 @@ impl Drop for SessionSlot<'_> {
 }
 
 impl Agent {
-    pub(super) async fn run(self: &Arc<Self>, peer: &Peer, req: RunRequest, conn: &mut Conn) -> Result<(), Refusal> {
-        let RunRequest { server: code, user, command, stdin, timeout } = req;
+    pub(super) async fn run(self: &Arc<Self>, peer: &Peer, req: RunCall, conn: &mut Conn) -> Result<(), Refusal> {
+        let RunCall { server: code, id: card, user, command, stdin, timeout, .. } = req;
         if command.trim().is_empty() {
             return Err(Refusal::new(ErrorCode::BadRequest, "empty command"));
         }
@@ -65,7 +57,8 @@ impl Agent {
             return Err(Refusal::new(ErrorCode::TooLarge, "command over 16 KiB or stdin over 64 KiB"));
         }
         let timeout = timeout.unwrap_or(proto::DEFAULT_TIMEOUT).clamp(1, proto::MAX_TIMEOUT);
-        let (server, mode) = self.find(&code)?;
+        let (server, mode) = self.find(&code, card.as_deref())?;
+        let code = server.code.clone();
         let user = user.filter(|u| !u.is_empty()).unwrap_or_else(|| server.default_user.clone());
         let entry = |decision: &'static str| Entry {
             agent: &peer.agent,
@@ -97,11 +90,6 @@ impl Agent {
             _ => {
                 conn.send(Event::Pending);
                 let view = AskView {
-                    id: 0,
-                    kind: "run",
-                    agent: peer.agent.clone(),
-                    client: peer.client,
-                    exe: peer.exe.clone(),
                     server: server.code.clone(),
                     group: server.group.clone(),
                     host: server.host.trim().to_owned(),
@@ -110,8 +98,7 @@ impl Agent {
                     command: command.clone(),
                     stdin: stdin.as_ref().map_or(0, String::len),
                     allow30: mode == Mode::Ask30,
-                    auto: false,
-                    servers: Vec::new(),
+                    ..AskView::new("run", peer)
                 };
                 let mut cancel = conn.cancel.clone();
                 match self.ask(view, &mut cancel).await {
@@ -366,7 +353,7 @@ async fn run_on(
     }
     let rest = mark.finish();
     out.push(conn, Stream::Stderr, &rest);
-    Ok(Event::Exit { code, signal, ms: started.elapsed().as_millis() as u64, timed_out, stopped, orphaned, skipped: out.skipped })
+    Ok(Event::Exit { code, signal, ms: started.elapsed().as_millis() as u64, timed_out, stopped, orphaned, skipped: out.skipped, stalled: false })
 }
 
 #[cfg(test)]

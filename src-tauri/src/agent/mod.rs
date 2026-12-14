@@ -19,7 +19,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use kite_agent_proto::{ClientKind, ErrorCode, Event, GroupInfo, Mode, ServerInfo};
+use kite_agent_proto::{CardId, ClientKind, ErrorCode, Event, GroupInfo, Mode, ServerInfo, UpdateCall};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 use tokio::sync::{Semaphore, oneshot, watch};
@@ -74,6 +74,15 @@ pub struct Peer {
     pub agent: String,
     pub client: ClientKind,
     pub exe: Option<String>,
+    /// The wire version it spoke.
+    pub proto: u32,
+}
+
+impl Peer {
+    /// The CLI on proto 2: streamed stdin, output without the cap, `timeout: 0`, waiting for a slot.
+    fn streams(&self) -> bool {
+        self.client == ClientKind::Cli && self.proto >= 2
+    }
 }
 
 /// A request waiting for the person, as the dialog shows it.
@@ -81,7 +90,7 @@ pub struct Peer {
 #[serde(rename_all = "camelCase")]
 pub struct AskView {
     pub id: u64,
-    /// `run` or `add`.
+    /// `run`, `add` or `update`.
     pub kind: &'static str,
     pub agent: String,
     pub client: ClientKind,
@@ -94,12 +103,47 @@ pub struct AskView {
     pub command: String,
     /// Bytes of stdin text the command gets.
     pub stdin: usize,
+    /// The command gets a stream on stdin, its size unknown.
+    pub stdin_stream: bool,
     /// The group allows "for 30 minutes".
     pub allow30: bool,
-    /// `add` without a question: the window saves the servers by itself and answers.
+    /// `add` or `update` without a question: the window saves by itself and answers.
     pub auto: bool,
     /// `add`: the servers, already checked.
     pub servers: Vec<import::Parsed>,
+    /// `update`: the card, its address before, and what changes (`host`, `port`, `user`); `host`,
+    /// `port` and `user` above hold the new values.
+    pub server_id: String,
+    pub old_host: String,
+    pub old_port: u16,
+    pub changed: Vec<String>,
+}
+
+impl AskView {
+    fn new(kind: &'static str, peer: &Peer) -> Self {
+        Self {
+            id: 0,
+            kind,
+            agent: peer.agent.clone(),
+            client: peer.client,
+            exe: peer.exe.clone(),
+            server: String::new(),
+            group: String::new(),
+            host: String::new(),
+            port: 0,
+            user: String::new(),
+            command: String::new(),
+            stdin: 0,
+            stdin_stream: false,
+            allow30: false,
+            auto: false,
+            servers: Vec::new(),
+            server_id: String::new(),
+            old_host: String::new(),
+            old_port: 0,
+            changed: Vec::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -110,6 +154,8 @@ pub enum Answer {
     Deny,
     /// `add`: what the import dialog saved.
     Added { codes: Vec<String> },
+    /// `update`: the window saved the card.
+    Updated,
 }
 
 /// A command running for an agent: the status bar shows these, "Stop all" stops them.
@@ -324,6 +370,7 @@ impl Agent {
             .iter()
             .filter(|s| p.mode(&s.group).visible())
             .map(|s| ServerInfo {
+                id: s.id.clone(),
                 code: s.code.clone(),
                 group: s.group.clone(),
                 description: s.description.clone(),
@@ -348,19 +395,22 @@ impl Agent {
             .collect()
     }
 
-    /// The server an agent named, if it may see it.
-    fn find(&self, code: &str) -> Result<(Server, Mode), Refusal> {
+    /// The server an agent named by its code or its card id, if it may see it.
+    fn find(&self, code: &str, id: Option<&str>) -> Result<(Server, Mode), Refusal> {
         let cfg = self.config();
         let p = self.policy();
         cfg.servers
             .into_iter()
-            .find(|s| s.code == code)
+            .find(|s| match id {
+                Some(id) => s.id == id,
+                None => s.code == code,
+            })
             .map(|s| {
                 let m = p.mode(&s.group);
                 (s, m)
             })
             .filter(|(_, m)| m.visible())
-            .ok_or_else(|| Refusal::new(ErrorCode::NotFound, format!("no server {code}")))
+            .ok_or_else(|| Refusal::new(ErrorCode::NotFound, format!("no server {}", id.unwrap_or(code))))
     }
 
     fn granted(&self, server: &str, user: &str) -> bool {
@@ -377,7 +427,7 @@ impl Agent {
     }
 
     /// Servers for the import dialog: all new, into a group the agent may see.
-    pub(super) async fn add(&self, peer: &Peer, json: &str, group: &str, cancel: &mut watch::Receiver<bool>) -> Result<Vec<String>, Refusal> {
+    pub(super) async fn add(&self, peer: &Peer, json: &str, group: &str, cancel: &mut watch::Receiver<bool>) -> Result<Vec<CardId>, Refusal> {
         let mut parsed = import::parse(json).map_err(|e| {
             let code = serde_json::to_value(&e).ok().and_then(|v| v["code"].as_str().map(str::to_owned)).unwrap_or_default();
             Refusal::new(ErrorCode::Import, code)
@@ -398,28 +448,30 @@ impl Agent {
         }
         let codes: Vec<String> = parsed.iter().map(|p| p.code.clone()).collect();
         let view = AskView {
-            id: 0,
-            kind: "add",
-            agent: peer.agent.clone(),
-            client: peer.client,
-            exe: peer.exe.clone(),
             server: codes.join(", "),
             group: group.to_owned(),
-            host: String::new(),
-            port: 0,
-            user: String::new(),
-            command: String::new(),
-            stdin: 0,
-            allow30: false,
             // Trusted, or asking with confirmations off (mode() already maps that to Trusted).
             auto: mode == Mode::Trusted,
             servers: parsed,
+            ..AskView::new("add", peer)
         };
         let answer = self.ask(view, cancel).await;
         let res = match answer {
             Ok(Answer::Added { codes: saved }) => {
                 let saved: Vec<String> = saved.into_iter().filter(|c| codes.contains(c)).collect();
-                if saved.is_empty() { Err(Refusal::new(ErrorCode::Denied, "nothing was added")) } else { Ok(saved) }
+                if saved.is_empty() {
+                    Err(Refusal::new(ErrorCode::Denied, "nothing was added"))
+                } else {
+                    // The window saved the list before it answered: the ids are on disk now.
+                    let cfg = self.config();
+                    Ok(saved
+                        .into_iter()
+                        .map(|code| {
+                            let id = cfg.servers.iter().find(|s| s.code == code).map(|s| s.id.clone()).unwrap_or_default();
+                            CardId { code, id }
+                        })
+                        .collect())
+                }
             }
             Ok(_) => Err(Refusal::new(ErrorCode::Denied, "declined in Kite")),
             Err(r) => Err(r),
@@ -430,6 +482,78 @@ impl Agent {
         };
         self.journal.write(journal::Entry { agent: &peer.agent, op: "add", server: &codes.join(","), group, decision, ..Default::default() });
         res
+    }
+
+    /// Changes the address, the port or adds a user to one card, through the window like `add`.
+    /// A new address drops the open sessions and the 30-minute permissions of the card; its host
+    /// key is checked at the next login as for a new server.
+    pub(super) async fn update(&self, peer: &Peer, call: UpdateCall, cancel: &mut watch::Receiver<bool>) -> Result<(String, String, Vec<String>), Refusal> {
+        let (server, mode) = self.find(&call.server, call.id.as_deref())?;
+        let host = call.host.map(|h| h.trim().to_owned());
+        if host.as_ref().is_some_and(|h| h.is_empty() || h.len() > 255 || h.chars().any(|c| c.is_whitespace() || c.is_control())) {
+            return Err(Refusal::new(ErrorCode::BadRequest, "bad host"));
+        }
+        if call.port == Some(0) {
+            return Err(Refusal::new(ErrorCode::BadRequest, "bad port"));
+        }
+        if call.add_user.as_ref().is_some_and(|u| !crate::fs::valid_account(u)) {
+            return Err(Refusal::new(ErrorCode::BadUser, "bad user name"));
+        }
+        let old_host = server.host.trim().to_owned();
+        let new_host = host.filter(|h| *h != old_host);
+        let new_port = call.port.filter(|p| *p != server.port);
+        let new_user = call.add_user.filter(|u| !users_of(&server).contains(u));
+        let mut changed = Vec::new();
+        let mut what = Vec::new();
+        if let Some(h) = &new_host {
+            changed.push("host".to_owned());
+            what.push(format!("host {old_host} -> {h}"));
+        }
+        if let Some(p) = new_port {
+            changed.push("port".to_owned());
+            what.push(format!("port {} -> {p}", server.port));
+        }
+        if let Some(u) = &new_user {
+            changed.push("user".to_owned());
+            what.push(format!("user +{u}"));
+        }
+        let what = what.join("; ");
+        let entry = |decision: &'static str| journal::Entry { agent: &peer.agent, op: "update", server: &server.code, group: &server.group, command: &what, decision, ..Default::default() };
+        if changed.is_empty() {
+            self.journal.write(entry("unchanged"));
+            return Ok((server.code, server.id, changed));
+        }
+        let view = AskView {
+            server: server.code.clone(),
+            group: server.group.clone(),
+            host: new_host.clone().unwrap_or_else(|| old_host.clone()),
+            port: new_port.unwrap_or(server.port),
+            user: new_user.unwrap_or_default(),
+            command: what.clone(),
+            auto: mode == Mode::Trusted,
+            server_id: server.id.clone(),
+            old_host,
+            old_port: server.port,
+            changed: changed.clone(),
+            ..AskView::new("update", peer)
+        };
+        let res = match self.ask(view, cancel).await {
+            Ok(Answer::Updated) => Ok(()),
+            Ok(_) => Err(Refusal::new(ErrorCode::Denied, "declined in Kite")),
+            Err(r) => Err(r),
+        };
+        if let Err(r) = res {
+            self.journal.write(entry(code_name(r.0)));
+            return Err(r);
+        }
+        if new_host.is_some() || new_port.is_some() {
+            lock(&self.grants).retain(|(id, _), _| *id != server.id);
+            self.ssh.disconnect(&server.id, None).await;
+        }
+        self.journal.write(entry("updated"));
+        // The code may have been changed by hand meanwhile: answer with the card as saved.
+        let code = self.config().servers.into_iter().find(|s| s.id == server.id).map_or(server.code, |s| s.code);
+        Ok((code, server.id, changed))
     }
 }
 
@@ -504,6 +628,8 @@ mod tests {
         assert_eq!(a, Answer::Allow30);
         let a: Answer = serde_json::from_str(r#"{"answer":"added","codes":["web1"]}"#).unwrap();
         assert_eq!(a, Answer::Added { codes: vec!["web1".into()] });
+        let a: Answer = serde_json::from_str(r#"{"answer":"updated"}"#).unwrap();
+        assert_eq!(a, Answer::Updated);
     }
 
     #[test]

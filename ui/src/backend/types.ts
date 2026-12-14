@@ -188,7 +188,7 @@ export interface AiPolicy {
 /** A request from an AI agent that waits for the person. */
 export interface AiAsk {
   id: number;
-  kind: 'run' | 'add';
+  kind: 'run' | 'add' | 'update';
   /** What the agent calls itself: a claim, not checked. */
   agent: string;
   client: 'cli' | 'mcp';
@@ -202,14 +202,21 @@ export interface AiAsk {
   command: string;
   /** Bytes of text the command gets on stdin. */
   stdin: number;
+  /** The command gets a stream on stdin, its size unknown. */
+  stdinStream: boolean;
   /** The group allows "for 30 minutes". */
   allow30: boolean;
-  /** `add` without a question: save the servers and answer, no dialog. */
+  /** `add` or `update` without a question: save and answer, no dialog. */
   auto: boolean;
   /** `add`: the servers, checked by the core. */
   servers: ImportServer[];
+  /** `update`: the card, its address before and what changes; `host`, `port`, `user` are the new values. */
+  serverId: string;
+  oldHost: string;
+  oldPort: number;
+  changed: ('host' | 'port' | 'user')[];
 }
-export type AiAnswer = { answer: 'run' } | { answer: 'allow30' } | { answer: 'deny' } | { answer: 'added'; codes: string[] };
+export type AiAnswer = { answer: 'run' } | { answer: 'allow30' } | { answer: 'deny' } | { answer: 'added'; codes: string[] } | { answer: 'updated' };
 /** A command running for an agent. */
 export interface AiRunning {
   id: number;

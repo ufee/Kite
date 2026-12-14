@@ -8,7 +8,7 @@ mod mcp;
 use std::io::{Read, Write};
 use std::process::ExitCode;
 
-use kite_agent_proto::{self as proto, ClientKind, ErrorCode, Event, GroupInfo, Request, ServerInfo, Stream};
+use kite_agent_proto::{self as proto, ClientKind, ErrorCode, Event, GroupInfo, Request, RunCall, ServerInfo, Stream, UpdateCall};
 
 use conn::{Conn, Fail};
 
@@ -18,15 +18,20 @@ const HELP: &str = "\
 kite-cli — Kite for AI agents: servers and commands through the running Kite.
 
 Usage:
-  kite-cli servers [--json]                 servers agents may see, with their groups
+  kite-cli servers [--json]                 servers agents may see, with their groups and ids
   kite-cli groups [--json]                  groups agents may see
-  kite-cli run <server> [options] -- <command…>
+  kite-cli run (<server> | --id <id>) [options] -- <command…>
       --user <name>        one of the server's users (default: its default user)
       --timeout <seconds>  1–600, default 60
       --stdin              pass this program's stdin to the command (up to 64 KiB of text)
-  kite-cli add --group <name> [--file <path>]
+  kite-cli add --group <name> [--file <path>] [--json]
                            add servers (Kite's import JSON, from the file or stdin);
                            Kite shows them to the person before saving
+  kite-cli update (<server> | --id <id>) [--host <host>] [--port <port>] [--add-user <name>] [--json]
+                           change the address or port of a server, or add a user to it;
+                           nothing else on the card changes
+
+A server's id (servers --json) stays when its code is renamed.
   kite-cli mcp             MCP server over stdio
   kite-cli skill [--install [claude|agents]]
                            print the agent skill, or install it: claude (default) for
@@ -61,6 +66,7 @@ fn main() -> ExitCode {
         "groups" => list(&agent, args.iter().any(|a| a == "--json"), true),
         "run" => run(&agent, args),
         "add" => add(&agent, args),
+        "update" => update(&agent, args),
         // Over MCP the client names itself in initialize, unless --agent says otherwise.
         "mcp" => mcp::serve(named),
         "skill" => skill(&args),
@@ -187,7 +193,7 @@ pub fn run_call(conn: Conn, req: &Request, mut out: impl FnMut(Stream, &[u8])) -
         match conn.next()? {
             Some(Event::Pending | Event::Started) => {}
             Some(Event::Out { stream, data }) => out(stream, &proto::b64_decode(&data).unwrap_or_default()),
-            Some(Event::Exit { code, signal, ms, timed_out, stopped, orphaned, skipped }) => {
+            Some(Event::Exit { code, signal, ms, timed_out, stopped, orphaned, skipped, .. }) => {
                 return Ok(Ok(Done { code, signal, ms, timed_out, stopped, orphaned, skipped }));
             }
             Some(Event::Error { code, message }) => return Ok(Err((code, message))),
@@ -204,13 +210,18 @@ fn run(agent: &str, mut args: Vec<String>) -> ExitCode {
         Some(Ok(t)) if (1..=proto::MAX_TIMEOUT).contains(&t) => Some(t),
         Some(_) => return usage("--timeout takes 1 to 600 seconds"),
     };
+    let card = take_opt(&mut args, "--id");
     let dashes = args.iter().position(|a| a == "--");
     let with_stdin = args[..dashes.unwrap_or(args.len())].iter().any(|a| a == "--stdin");
     let (head, command) = match dashes {
         Some(at) => (args[..at].to_vec(), args[at + 1..].join(" ")),
+        None if card.is_some() => (Vec::new(), args.iter().filter(|a| *a != "--stdin").cloned().collect::<Vec<_>>().join(" ")),
         None => (args.iter().take(1).cloned().collect(), args.iter().skip(1).filter(|a| *a != "--stdin").cloned().collect::<Vec<_>>().join(" ")),
     };
-    let Some(server) = head.into_iter().find(|a| a != "--stdin") else { return usage("run needs a server") };
+    let server = head.into_iter().find(|a| a != "--stdin").unwrap_or_default();
+    if server.is_empty() && card.is_none() {
+        return usage("run needs a server or --id");
+    }
     if command.trim().is_empty() {
         return usage("run needs a command after --");
     }
@@ -230,7 +241,7 @@ fn run(agent: &str, mut args: Vec<String>) -> ExitCode {
         Ok(c) => c,
         Err(e) => return fail(&e),
     };
-    let req = Request::Run { server, user, command, stdin, timeout };
+    let req = Request::Run(RunCall { server, id: card, user, command, stdin, timeout, ..Default::default() });
     let (mut so, mut se) = (std::io::stdout().lock(), std::io::stderr().lock());
     let res = run_call(conn, &req, |s, data| {
         let _ = match s {
@@ -282,9 +293,56 @@ fn add(agent: &str, mut args: Vec<String>) -> ExitCode {
             t
         }
     };
+    let json_out = args.iter().any(|a| a == "--json");
     match call(agent, &Request::Add { json, group }) {
-        Ok(Event::Added { codes }) => {
-            println!("added: {}", codes.join(", "));
+        Ok(Event::Added { servers, .. }) if json_out => print_json(&servers),
+        Ok(Event::Added { codes, servers }) => {
+            let list: Vec<String> = if servers.is_empty() { codes } else { servers.iter().map(|s| format!("{} (id {})", s.code, s.id)).collect() };
+            println!("added: {}", list.join(", "));
+            ExitCode::SUCCESS
+        }
+        Ok(Event::Error { code, message }) => refused(code, &message),
+        Ok(_) => fail(&Fail::Io(std::io::Error::other("unexpected answer"))),
+        Err(e) => fail(&e),
+    }
+}
+
+/// The server a command names: `<code>` or `--id <id>`.
+fn target(args: &mut Vec<String>) -> (String, Option<String>) {
+    let id = take_opt(args, "--id");
+    let end = args.iter().position(|a| a == "--").unwrap_or(args.len());
+    let at = if id.is_some() { None } else { args[..end].iter().position(|a| !a.starts_with("--")) };
+    (at.map(|i| args.remove(i)).unwrap_or_default(), id)
+}
+
+fn update(agent: &str, mut args: Vec<String>) -> ExitCode {
+    let json_out = args.iter().any(|a| a == "--json");
+    let host = take_opt(&mut args, "--host");
+    let port = match take_opt(&mut args, "--port").map(|p| p.parse::<u16>()) {
+        None => None,
+        Some(Ok(p)) if p > 0 => Some(p),
+        Some(_) => return usage("--port takes 1 to 65535"),
+    };
+    let add_user = take_opt(&mut args, "--add-user");
+    let (server, id) = target(&mut args);
+    if server.is_empty() && id.is_none() {
+        return usage("update needs a server or --id");
+    }
+    if let Some(extra) = args.iter().find(|a| *a != "--json") {
+        return usage(&format!("update does not take {extra}"));
+    }
+    if host.is_none() && port.is_none() && add_user.is_none() {
+        return usage("update needs --host, --port or --add-user");
+    }
+    let req = Request::Update(UpdateCall { server, id, host, port, add_user });
+    match call(agent, &req) {
+        Ok(Event::Updated { code, id, changed }) if json_out => print_json(&serde_json::json!({ "code": code, "id": id, "changed": changed })),
+        Ok(Event::Updated { code, changed, .. }) if changed.is_empty() => {
+            println!("unchanged: {code}");
+            ExitCode::SUCCESS
+        }
+        Ok(Event::Updated { code, changed, .. }) => {
+            println!("updated: {code} ({})", changed.join(", "));
             ExitCode::SUCCESS
         }
         Ok(Event::Error { code, message }) => refused(code, &message),
@@ -395,6 +453,7 @@ mod tests {
     #[test]
     fn servers_print_grouped() {
         let s = |code: &str, group: &str| ServerInfo {
+            id: format!("id-{code}"),
             code: code.into(),
             group: group.into(),
             description: String::new(),

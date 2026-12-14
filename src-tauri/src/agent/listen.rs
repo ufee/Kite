@@ -127,7 +127,7 @@ async fn handle<S: AsyncRead + AsyncWrite + Send + 'static>(agent: Arc<Agent>, s
         let _ = wr.write_all(&proto::encode(&ev).unwrap_or_default()).await;
         return;
     }
-    let peer = Peer { agent: name.chars().filter(|c| !c.is_control()).take(64).collect(), client, exe };
+    let peer = Peer { agent: name.chars().filter(|c| !c.is_control()).take(64).collect(), client, exe, proto: p };
     let (tx, mut rx) = mpsc::unbounded_channel::<Event>();
     let (cancel_tx, cancel) = watch::channel(false);
     // Writer: frames out until the call is done; a failed write means the client is gone. It
@@ -190,15 +190,24 @@ async fn dispatch(agent: &Arc<Agent>, peer: &Peer, call: Request, mut conn: Conn
         Request::Add { json, group } => {
             let mut cancel = conn.cancel.clone();
             match agent.add(peer, &json, &group, &mut cancel).await {
-                Ok(codes) => conn.send(Event::Added { codes }),
+                Ok(servers) => conn.send(Event::Added { codes: servers.iter().map(|s| s.code.clone()).collect(), servers }),
                 Err(r) => conn.send(r.event()),
             }
         }
-        Request::Run { server, user, command, stdin, timeout } => {
-            let req = super::exec::RunRequest { server, user, command, stdin, timeout };
+        Request::Update(call) if peer.proto >= 2 => {
+            let mut cancel = conn.cancel.clone();
+            match agent.update(peer, call, &mut cancel).await {
+                Ok((code, id, changed)) => conn.send(Event::Updated { code, id, changed }),
+                Err(r) => conn.send(r.event()),
+            }
+        }
+        Request::Run(req) => {
             if let Err(Refusal(code, message)) = agent.run(peer, req, &mut conn).await {
                 conn.send(Event::error(code, message));
             }
+        }
+        Request::Update(_) | Request::StdinData { .. } | Request::StdinEof => {
+            conn.send(Event::error(ErrorCode::BadRequest, "not a call"));
         }
     }
 }
