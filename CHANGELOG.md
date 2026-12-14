@@ -1,5 +1,17 @@
 # Changelog
 
+## v26.12.9
+
+AI agents keep server cards current and deploy through `kite-cli run`.
+
+- Every server has a stable id (`kite-cli servers --json`); `--id` works in place of the code and survives a rename.
+- `kite-cli update <server>` changes only the host, port or users you name, through the same dialog as adding servers. Users are only added; a host or port change closes open sessions.
+- `--stdin` streams binary input up to 1 GiB, so `tar c … | kite-cli run … -- 'tar x …'` works. The dialog says when a command gets a stream.
+- `--timeout 0` means no limit, `--no-limit` lifts the 16 MB output cap, `--fresh` runs on a separate SSH session, `--wait-slot` waits for a free slot instead of failing busy.
+- `--ssh-exit` gives exit codes like `ssh`: the remote code, or 255 when Kite itself failed.
+- The agent log keeps up to 8 MB and on Windows is readable only by you.
+- kite-cli 26.12.8 and MCP clients keep working with this Kite; a newer kite-cli against an older Kite says to update.
+
 ## v26.12.8
 
 Connect the agent you use.
