@@ -1,6 +1,6 @@
 [package]
 name = "kite-cli"
-version = "26.12.9"
+version = "26.12.10"
 description = "Kite for AI agents: servers and commands from the command line and over MCP"
 license = "MIT"
 edition = "2024"
