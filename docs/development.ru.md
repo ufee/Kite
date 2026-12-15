@@ -46,7 +46,7 @@ cargo test --workspace --locked
 
 ## Релиз
 
-1. Поставь версию в `src-tauri/tauri.conf.json` (с ней сверяется тег) и такую же в `src-tauri/Cargo.toml`, затем `cargo check` в `src-tauri`, чтобы обновился `Cargo.lock`.
+1. Поставь версию в `src-tauri/tauri.conf.json` (с ней сверяется тег) и такую же в `src-tauri/Cargo.toml`, `src-tauri/crates/kite-cli/Cargo.toml` и `src-tauri/crates/kite-agent-proto/Cargo.toml` (её показывают `kite-cli --version` и MCP), затем `cargo check` в `src-tauri`, чтобы обновился `Cargo.lock`.
 2. Добавь в `CHANGELOG.md` секцию `## v<версия>` (конечный `.0` отбрасывается: `## v26.11`). Она станет заметками к релизу; без неё сборка падает.
 3. Запушь тег `v<версия>`. Тег, не совпадающий с версией, валит сборку.
 4. GitHub Actions собирает с чистого листа (без кэшей) и открывает черновик релиза:

@@ -1,6 +1,6 @@
 [package]
 name = "kite-agent-proto"
-version = "26.12.9"
+version = "26.12.10"
 description = "Wire format and endpoint of the Kite agent gateway, shared by Kite and kite-cli"
 license = "MIT"
 edition = "2024"
