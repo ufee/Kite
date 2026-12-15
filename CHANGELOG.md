@@ -1,5 +1,12 @@
 # Changelog
 
+## v26.12.11
+
+Two small fixes in Settings and the server card.
+
+- **Open history folder** under **Save terminal history** shows the saved terminal history in the file manager.
+- A server card that cannot be saved scrolls to the field with the error, such as a taken name, and puts the cursor there, instead of Save looking dead.
+
 ## v26.12.10
 
 Agent commands no longer hang on a host key.

@@ -2598,7 +2598,7 @@ dependencies = [
 
 [[package]]
 name = "kite"
-version = "26.12.10"
+version = "26.12.11"
 dependencies = [
  "bytes",
  "data-encoding",
@@ -2629,7 +2629,7 @@ dependencies = [
 
 [[package]]
 name = "kite-agent-proto"
-version = "26.12.10"
+version = "26.12.11"
 dependencies = [
  "dirs",
  "libc",
@@ -2640,7 +2640,7 @@ dependencies = [
 
 [[package]]
 name = "kite-cli"
-version = "26.12.10"
+version = "26.12.11"
 dependencies = [
  "kite-agent-proto",
  "libc",
