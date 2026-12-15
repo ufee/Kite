@@ -1,5 +1,13 @@
 # Changelog
 
+## v26.12.10
+
+Agent commands no longer hang on a host key.
+
+- A new host key met by an agent command waits 60 seconds for the trust dialog in Kite, then the command fails with the address and what to do (255 under `--ssh-exit`) instead of waiting forever.
+- On a non-standard port a key recorded in `known_hosts` for the plain host name (`host`, not `[host]:port`) counts as known, as in OpenSSH.
+- Fixed: after a `kite-cli run` cut off at the host key dialog, the next run on that server failed with a closed connection.
+
 ## v26.12.9
 
 AI agents keep server cards current and deploy through `kite-cli run`.

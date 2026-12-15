@@ -2598,7 +2598,7 @@ dependencies = [
 
 [[package]]
 name = "kite"
-version = "26.12.9"
+version = "26.12.10"
 dependencies = [
  "bytes",
  "data-encoding",
