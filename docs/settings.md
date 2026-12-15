@@ -55,7 +55,7 @@ Files in the data folder:
 - `settings.json`: settings and window layout
 - `session.json`: open panes, folders and terminals
 - `transfers.json`: the transfer queue
-- `terms/`: terminal history, only with **Save terminal history** on
+- `terms/`: terminal history, one `<tab>.ansi` file per tab, only with **Save terminal history** on; **Open history folder** under the setting shows it
 - `agent.json`: what AI agents may do; `agent-log.jsonl`: their calls, commands in plain text (see [AI agents](ai-agents.md))
 
 Every write is atomic. A file that no longer parses is renamed aside (`settings.json` → `settings.bad`) and Kite starts without it.

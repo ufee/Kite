@@ -143,6 +143,7 @@ export class MockBackend implements Backend {
   termLoad(id: number) { return this.store.termLoad(id); }
   termSave(id: number, data: string) { return this.store.termSave(id, data); }
   termPrune(keep: number[]) { return this.store.termPrune(keep); }
+  termReveal() { return this.store.termReveal(); }
 
   /* ---------- Log ---------- */
   private label(src: Src | 'ext') {

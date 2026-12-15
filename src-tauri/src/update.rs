@@ -128,7 +128,7 @@ pub fn open_page(pending: &Pending) -> Result<(), String> {
 }
 
 #[cfg(windows)]
-fn open_url(url: &str) -> std::io::Result<()> {
+pub(crate) fn open_url(url: &str) -> std::io::Result<()> {
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
     let wide = |s: &str| {
@@ -159,7 +159,7 @@ fn open_url(url: &str) -> std::io::Result<()> {
 }
 
 #[cfg(not(windows))]
-fn open_url(url: &str) -> std::io::Result<()> {
+pub(crate) fn open_url(url: &str) -> std::io::Result<()> {
     use std::process::{Command, Stdio};
     let opener = if cfg!(target_os = "macos") { "/usr/bin/open" } else { "xdg-open" };
     let mut child = Command::new(opener)

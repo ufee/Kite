@@ -411,6 +411,8 @@ export interface Backend {
   termSave(id: number, data: string): Promise<void>;
   /** Deletes the history of every tab not in `keep`. */
   termPrune(keep: number[]): Promise<void>;
+  /** Opens the history folder in the file manager; false where there is none (a browser tab). */
+  termReveal(): Promise<boolean>;
   /** Unfinished transfers from the last run: they come back paused and wait for the user. */
   transferRestore(items: TransferItem[]): void;
   /** Mock only: the demo workspace (live sessions, a running download) on the very first launch. */

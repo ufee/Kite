@@ -93,7 +93,7 @@ The terminal panel holds tabs: a local shell (on Windows PowerShell 7, Windows P
 - In terminal-only view a click on a server goes to its tab (a dropped one reconnects) or opens one; **Ctrl + click** always opens a new tab.
 - A closed connection shows the reason; **Enter** reconnects.
 - Selecting text copies it (setting **Copy on select**).
-- **Save terminal history** keeps the last 1000 lines of each tab on this PC.
+- **Save terminal history** keeps the last 1000 lines of each tab on this PC; **Open history folder** shows the files.
 
 ## Command palette
 
