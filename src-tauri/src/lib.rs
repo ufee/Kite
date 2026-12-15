@@ -143,6 +143,7 @@ pub fn run() {
             ipc::term_load,
             ipc::term_save,
             ipc::term_prune,
+            ipc::term_reveal,
             ipc::ssh::ssh_connect,
             ipc::ssh::ssh_disconnect,
             ipc::ssh::ssh_test,

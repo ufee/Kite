@@ -141,6 +141,8 @@ export const EN: Record<string, string> = {
   'Копировать выделенное': 'Copy on select', 'Горячие клавиши': 'Keyboard shortcuts', 'Готово': 'Done',
   'Сохранять историю терминала': 'Save terminal history',
   'Последние 1000 строк каждой вкладки, только на этом ПК': 'The last 1000 lines of each tab, on this PC only',
+  'Открыть папку истории': 'Open history folder', 'Не удалось открыть папку истории': 'Could not open the history folder',
+  'В браузере история хранится в localStorage': 'In a browser the history lives in localStorage',
   'Сворачивать в трей при закрытии': 'Minimize to the tray on close',
   'Сессии и передачи продолжатся; выход — из меню значка в трее': 'Sessions and transfers keep running; quit from the tray icon menu',
   'Открыть Kite': 'Open Kite', 'Запускать при старте': 'Launch at startup', 'Выход': 'Quit',

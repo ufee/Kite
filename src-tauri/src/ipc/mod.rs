@@ -121,6 +121,17 @@ pub async fn term_save(store: State<'_, Arc<Store>>, id: u32, data: String) -> R
     blocking(move || store.save_term(id, &data)).await
 }
 
+/// The folder with the saved terminal history, in the system file manager.
+#[tauri::command]
+pub async fn term_reveal(store: State<'_, Arc<Store>>) -> Res<()> {
+    let dir = store.terms_dir();
+    blocking(move || {
+        std::fs::create_dir_all(&dir)?;
+        crate::update::open_url(&dir.to_string_lossy())
+    })
+    .await
+}
+
 #[tauri::command]
 pub async fn term_prune(store: State<'_, Arc<Store>>, keep: Vec<u32>) -> Res<()> {
     let store = store.inner().clone();

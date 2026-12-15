@@ -86,6 +86,19 @@ async function firstLogin(d: Card): Promise<boolean> {
   }
 }
 
+/**
+ * The card scrolls: an error below or above the fold would leave Save looking dead. Brings the first
+ * one into view and puts the cursor in its field.
+ */
+function showError() {
+  nextTick(() => {
+    const el = document.querySelector<HTMLElement>('.dlg .err, .dlg .fld-err, .dlg [data-err]');
+    if (!el) return;
+    el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    if (el instanceof HTMLInputElement) el.focus({ preventScroll: true });
+  });
+}
+
 export async function saveServer(d: Card) {
   if (d.busy) return;
   d.busy = true;
@@ -106,7 +119,7 @@ async function save(d: Card) {
   d.users = d.users.filter((u: { name: string }) => u.name.trim());
   if (!d.users.length) errs.users = tr('Нужен хотя бы один пользователь');
   d.errs = errs;
-  if (Object.keys(errs).length) return;
+  if (Object.keys(errs).length) return showError();
   if (!d.users.some((u: { name: string }) => u.name === d.defUser)) d.defUser = d.users[0].name;
 
   const was = srvBy(d.id);
@@ -114,10 +127,10 @@ async function save(d: Card) {
   const wasUser = was?.defaultUser ?? '';
   if (was?.authPass && !d.pass && wasUser !== d.defUser) {
     d.errs = { pass: tr('Нужен пароль для {u}', { u: d.defUser }) };
-    return;
+    return showError();
   }
   const login = !!d.pass || (!!was?.authPass && d.install);
-  if (login && !(await firstLogin(d))) return;
+  if (login && !(await firstLogin(d))) return showError();
   if (!dlgOf(d)) return; // the card was closed while logging in
   const authPass = !d.install && (!!d.pass || !!was?.authPass);
   const fields: Omit<Server, 'id'> = {
@@ -134,7 +147,7 @@ async function save(d: Card) {
       await backend.secretSet(id, d.defUser, d.pass);
     } catch (e) {
       d.errs = { pass: isBackendError(e) ? e.title : String(e) };
-      return;
+      return showError();
     }
   }
   if (was) {

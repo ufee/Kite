@@ -63,7 +63,7 @@ const testColor = () => ({ bad: 'var(--bad)', ok: 'var(--ok)' } as Record<string
         </div>
         <div style="display:flex;align-items:center;gap:12px;margin-top:6px">
           <button class="textbtn" style="margin-left:-10px" @click="addUser(d)"><Icon n="plus" s="s" />{{ tr('Добавить пользователя') }}</button>
-          <span v-if="d.errs.users" style="color:var(--bad);font-size:12px">{{ d.errs.users }}</span>
+          <span v-if="d.errs.users" data-err style="color:var(--bad);font-size:12px">{{ d.errs.users }}</span>
         </div>
       </div>
       <div>

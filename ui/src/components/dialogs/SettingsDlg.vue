@@ -3,11 +3,11 @@ import { computed, onMounted, ref } from 'vue';
 import { backend, type AgentStatus } from '../../backend';
 import { tr } from '../../i18n';
 import { settings, ui } from '../../state/prefs';
-import { closeDlg } from '../../state/overlay';
+import { closeDlg, toast } from '../../state/overlay';
 import { VIEWS } from '../../state/layout';
 import { openKeys } from '../../state/palette';
 import { openImport } from '../../state/importExport';
-import { shellPath } from '../../state/terms';
+import { saveHistory, shellPath } from '../../state/terms';
 import { checkUpdate, getUpdate, short, upd } from '../../state/update';
 import { LOCAL_WIN } from '../../util/paths';
 import Icon from '../Icon.vue';
@@ -21,7 +21,14 @@ onMounted(async () => {
   backend.editEditors().then(list => { editors.value = list; }).catch(() => undefined);
   agent.value = await backend.agentStatus();
 });
-const VIEW_SHORT = { files: 'Файлы', both: 'Оба', term: 'Терминал' } as const;
+// The folder shows what is on screen now, not what the last timer tick wrote.
+async function revealHistory() {
+  await saveHistory();
+  const ok = await backend.termReveal().catch(() => null);
+  if (ok === null) toast('Не удалось открыть папку истории', 'bad');
+  else if (!ok) toast('В браузере история хранится в localStorage', 'info');
+}
+const VIEW_SHORT ={ files: 'Файлы', both: 'Оба', term: 'Терминал' } as const;
 const updNote = computed(() => {
   if (upd.state === 'checking') return tr('Проверяем…');
   if (upd.state === 'loading') return upd.pct == null ? tr('Скачиваем…') : tr('Скачано {n}%', { n: upd.pct });
@@ -112,6 +119,7 @@ const updNote = computed(() => {
           <label class="chk"><input v-model="settings.copyOnSelect" type="checkbox" class="cb">{{ tr('Копировать выделенное') }}</label>
           <label class="chk"><input v-model="settings.saveTermHistory" type="checkbox" class="cb">{{ tr('Сохранять историю терминала') }}</label>
           <div class="faint" style="font-size:12px;margin:-6px 0 0 24px">{{ tr('Последние 1000 строк каждой вкладки, только на этом ПК') }}</div>
+          <button v-if="settings.saveTermHistory" class="textbtn" style="align-self:flex-start;margin:-4px 0 0 14px" @click="revealHistory"><Icon n="folder" s="s" />{{ tr('Открыть папку истории') }}</button>
         </div>
       </div>
       <div>

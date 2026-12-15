@@ -104,8 +104,12 @@ impl Store {
         Ok(())
     }
 
+    pub fn terms_dir(&self) -> PathBuf {
+        self.dir.join("terms")
+    }
+
     fn term_path(&self, id: u32) -> PathBuf {
-        self.dir.join("terms").join(format!("{id}.ansi"))
+        self.terms_dir().join(format!("{id}.ansi"))
     }
 
     fn read_json<T: DeserializeOwned>(&self, path: &Path) -> Option<T> {

@@ -14,6 +14,8 @@ export interface Store {
   termLoad(id: number): Promise<string | null>;
   termSave(id: number, data: string): Promise<void>;
   termPrune(keep: number[]): Promise<void>;
+  /** Opens the history folder in the file manager; false where there is none (a browser tab). */
+  termReveal(): Promise<boolean>;
 }
 
 export const tauriStore: Store = {
@@ -24,6 +26,7 @@ export const tauriStore: Store = {
   termLoad: id => invoke('term_load', { id }),
   termSave: (id, data) => invoke('term_save', { id, data }),
   termPrune: keep => invoke('term_prune', { keep }),
+  termReveal: () => invoke<void>('term_reveal').then(() => true),
 };
 
 const KEY = 'kite.';
@@ -55,5 +58,6 @@ export function browserStore(): Store {
         }
       } catch { /* blocked */ }
     },
+    termReveal: async () => false,
   };
 }
