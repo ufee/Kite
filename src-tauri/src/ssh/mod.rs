@@ -85,6 +85,8 @@ impl Drop for RunRow<'_> {
 pub const ASYNC_WORKERS: usize = 4;
 
 const TCP_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long an agent's connection waits for the answer to a new host key.
+pub const AGENT_HOSTKEY_WAIT: Duration = Duration::from_secs(60);
 const HANDSHAKES: usize = 3;
 const RECONNECT: [u64; 4] = [1, 3, 10, 30];
 /// Socket send buffer. Windows starts sockets at 64 KiB: the session loop then waits on
@@ -155,8 +157,8 @@ enum HostMode {
     Ask,
     /// "Test" in the card: never ask, never write; report what we saw.
     Report,
-    /// A connection an AI agent asked for: a new key is asked about, a changed key is refused
-    /// without a dialog, so an agent cannot put that question in front of the person.
+    /// A connection an AI agent asked for: a new key is asked about for [`AGENT_HOSTKEY_WAIT`], a
+    /// changed key is refused without a dialog, so an agent cannot put that question in front of the person.
     Agent,
 }
 
@@ -469,7 +471,14 @@ impl Ssh {
             old,
             others,
         };
-        let trust = self.prompts.host_key(&self.app, req).await;
+        // An agent's command must not hang on a dialog nobody looks at (Kite in the tray, an
+        // unattended deploy): unanswered in time is a "no", and the dialog closes.
+        let ask = self.prompts.host_key(&self.app, req);
+        let trust = if shake.mode == HostMode::Agent {
+            tokio::time::timeout(AGENT_HOSTKEY_WAIT, ask).await.unwrap_or(false)
+        } else {
+            ask.await
+        };
         if let Ok(p) = shake.sem.clone().acquire_owned().await {
             *shake.permit.lock().await = Some(p);
         }
@@ -533,7 +542,7 @@ impl Ssh {
         let _ = socket2::SockRef::from(&stream).set_send_buffer_size(SEND_BUFFER);
         row.done(msg!("соединение установлено · {ms} мс", ms = started.elapsed().as_millis()), State::Ok);
 
-        let known = known_hosts::host_keys(&self.known_text().await, &t.host, t.port);
+        let known = known_hosts::hint_keys(&self.known_text().await, &t.host, t.port);
         let config = Arc::new(client::Config {
             window_size: WINDOW_SIZE,
             maximum_packet_size: MAX_PACKET_SIZE,
@@ -706,7 +715,10 @@ impl Ssh {
                 _ => {
                     let epoch = self.epoch.fetch_add(1, Ordering::Relaxed);
                     let (me, srv, u) = (self.clone(), server.clone(), user.to_owned());
-                    let fut = async move { me.establish(srv, u, epoch, mode).await }.boxed().shared();
+                    // Its own task: a caller that goes away (a CLI cut off at the host key dialog)
+                    // must not leave the login unpolled in the slot until the server closes it.
+                    let task = tauri::async_runtime::spawn(async move { me.establish(srv, u, epoch, mode).await });
+                    let fut = async move { task.await.unwrap_or_else(|e| Err(Error::ssh(e))) }.boxed().shared();
                     slots.insert(pair.clone(), Slot::Pending { epoch, fut: fut.clone() });
                     self.status(&pair.0, &pair.1, Some(SessionState::Wait));
                     fut

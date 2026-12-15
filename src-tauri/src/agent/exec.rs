@@ -199,6 +199,15 @@ impl Agent {
         let session = match session {
             Ok(s) => s,
             Err(Error::HostkeyChanged { .. }) => return refuse(Refusal::new(ErrorCode::HostkeyChanged, "the host key is not the one on record")),
+            Err(Error::HostkeyRejected) => {
+                let (host, port) = (server.host.trim(), server.port);
+                let addr = if host.contains(':') { format!("[{host}]:{port}") } else { format!("{host}:{port}") };
+                let wait = crate::ssh::AGENT_HOSTKEY_WAIT.as_secs();
+                return refuse(Refusal::new(
+                    ErrorCode::Connect,
+                    format!("host key of {addr} was not accepted in Kite (new and not confirmed within {wait} s, declined or revoked); connect to the server in Kite to check it"),
+                ));
+            }
             Err(e) => return refuse(Refusal::new(ErrorCode::Connect, connect_text(&e))),
         };
         if !session.verified {

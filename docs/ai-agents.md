@@ -106,7 +106,7 @@ What is protected for real:
 
 - **Secrets** never cross the gateway in either direction.
 - **Other OS users and the network**: a per-user pipe or socket, remote clients refused, nothing on TCP.
-- **Host keys**: agent commands run only on sessions whose host key was checked; a changed key is refused.
+- **Host keys**: agent commands run only on sessions whose host key was checked; a changed key is refused. A new key brings up the trust dialog in Kite; with no answer in 60 seconds the command fails (`--ssh-exit`: 255) instead of waiting. On a non-standard port a key recorded for the plain host name (`host`, not `[host]:port`) counts as known, as in OpenSSH.
 - **Your own work**: an agent command never stalls the panes and terminals sharing its SSH connection. The one exception is `--no-limit` output to a client that reads slowly, for up to 30 s; `--fresh` keeps even that off your connection.
 
 ## How it works

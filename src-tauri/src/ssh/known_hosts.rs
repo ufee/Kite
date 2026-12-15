@@ -134,8 +134,25 @@ pub fn host_keys(text: &str, host: &str, port: u16) -> Vec<PublicKey> {
         .collect()
 }
 
+/// Key type hints for the handshake: the host's own keys, or for a non-standard port with none on
+/// record those under the plain name, which [`check`] may accept. Only an order of preference.
+pub fn hint_keys(text: &str, host: &str, port: u16) -> Vec<PublicKey> {
+    let keys = host_keys(text, host, port);
+    if keys.is_empty() && port != 22 { host_keys(text, host, 22) } else { keys }
+}
+
+/// Like OpenSSH, a non-standard port with nothing on record for this key falls back to the plain
+/// host name ("found matching key w/out port"), and only for the very same key: another key under
+/// the plain name is the port 22 server's, not a changed key of this one.
 pub fn check(text: &str, host: &str, port: u16, key: &PublicKey) -> Check {
-    let name = host_name(host, port);
+    let res = check_name(text, &host_name(host, port), key);
+    if port != 22 && matches!(res, Check::Unknown { .. }) && check_name(text, &host_name(host, 22), key) == Check::Known {
+        return Check::Known;
+    }
+    res
+}
+
+fn check_name(text: &str, name: &str, key: &PublicKey) -> Check {
     let fam = family(&key.algorithm());
     let mut old = None;
     let mut others = false;
@@ -147,7 +164,7 @@ pub fn check(text: &str, host: &str, port: u16, key: &PublicKey) -> Check {
             Some(_) => continue,
             None => {}
         }
-        if !patterns_match(line.patterns, &name) {
+        if !patterns_match(line.patterns, name) {
             continue;
         }
         if same_key(k, key) {
@@ -294,6 +311,25 @@ mod tests {
             Check::Changed { old } => assert_eq!(old, fingerprint(&key(ED_A))),
             c => panic!("{c:?}"),
         }
+    }
+
+    #[test]
+    fn plain_name_fallback_for_other_ports() {
+        let text = format!("10.0.0.1 ssh-ed25519 {ED_A}\n");
+        // The same key under the plain name is accepted, as OpenSSH does.
+        assert_eq!(check(&text, "10.0.0.1", 2222, &key(ED_A)), Check::Known);
+        // Another key under the plain name is not a changed key of this port.
+        assert_eq!(check(&text, "10.0.0.1", 2222, &key(ED_B)), Check::Unknown { others: false });
+        assert_eq!(hint_keys(&text, "10.0.0.1", 2222).len(), 1);
+        // A record for the port wins over the plain name.
+        let both = format!("{text}[10.0.0.1]:2222 ssh-ed25519 {ED_B}\n");
+        match check(&both, "10.0.0.1", 2222, &key(ED_A)) {
+            Check::Changed { old } => assert_eq!(old, fingerprint(&key(ED_B))),
+            c => panic!("{c:?}"),
+        }
+        assert!(hint_keys(&both, "10.0.0.1", 2222).iter().all(|k| same_key(k, &key(ED_B))));
+        // The port 22 records do not fall back to anything.
+        assert_eq!(check(&format!("[10.0.0.1]:2222 ssh-ed25519 {ED_A}\n"), "10.0.0.1", 22, &key(ED_A)), Check::Unknown { others: false });
     }
 
     #[test]
