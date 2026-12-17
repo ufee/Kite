@@ -10,6 +10,7 @@ import { tr, trn } from '../i18n';
 import { fmtSize } from '../util/format';
 import { isLocal, LOCAL_WIN } from '../util/paths';
 import { type ImportFail, importWords } from './importCheck';
+import { jumpWords } from './jumpWords';
 import { MockBackend } from './mock';
 import { fail } from './mock/fs';
 import type { Store } from './store';
@@ -19,7 +20,7 @@ import type {
 } from './types';
 
 /** Error as the core sends it: the code and its facts, no words. */
-type CoreError = { code: string } & Record<string, string>;
+type CoreError = { code: 'JUMP'; server: string; cause: CoreError } | ({ code: Exclude<ErrCode, 'JUMP'> } & Record<string, string>);
 
 interface CoreMsg { text: string; vars?: [string, string][] }
 interface CoreRow { id: number; ts: number; src: string; tag: string; text: CoreMsg; note: CoreMsg; state: LogRow['state'] }
@@ -64,6 +65,12 @@ function directReason(r: string): string {
 /** Words for the core's error codes; the table of spec section 5 where it has one. */
 function words(e: CoreError): [string, string] {
   switch (e.code) {
+    case 'JUMP': {
+      const cause = uiError(e.cause);
+      return [`${e.server}: ${cause.title}`, cause.text];
+    }
+    case 'JUMP_ROUTE': return [jumpWords(e.problem, e.server), ''];
+    case 'ROUTE_CHANGED': return [tr('Маршрут изменился. Переподключитесь к серверу'), ''];
     case 'TIMEOUT': return [tr('Сервер не отвечает'), tr('{addr}: нет ответа за 10 с. Проверьте адрес или сеть.', { addr: e.addr })];
     case 'NET': return [tr('Нет связи с сервером'), `${e.addr}: ${e.reason}`];
     case 'DROPPED': return [tr('Сервер закрыл соединение'), tr('{addr}: сервер закрыл соединение до входа. Так бывает при блокировке после неудачных входов.', { addr: e.addr })];

@@ -6,6 +6,7 @@ import { closeDlg } from '../../state/overlay';
 import { groupNames, srvBy } from '../../state/servers';
 import { addUser, chooseKeyFile, deleteFromCard, passHint, removeUser, saveServer, testServer } from '../../state/serverCard';
 import Icon from '../Icon.vue';
+import JumpSelect from './JumpSelect.vue';
 
 const props = defineProps<{ d: Record<string, any> }>();
 const keys = ref<string[]>([]);
@@ -43,9 +44,10 @@ const testColor = () => ({ bad: 'var(--bad)', ok: 'var(--ok)' } as Record<string
         <div><label class="lbl">{{ tr('Группа') }}</label><input v-model="d.group" class="fld" list="grp-list"><datalist id="grp-list"><option v-for="g in groupNames()" :key="g" :value="g"></option></datalist></div>
       </div>
       <div><label class="lbl">{{ tr('Описание') }}</label><input v-model="d.desc" class="fld" :placeholder="tr('Что на сервере')"></div>
-      <div style="display:grid;grid-template-columns:minmax(0,1fr) 120px;gap:16px">
+      <div style="display:grid;grid-template-columns:minmax(0,1fr) 102px 210px;gap:16px">
         <div><label class="lbl">{{ tr('Адрес') }}</label><input v-model="d.host" class="fld mono" :class="{ err: d.errs.host }" :placeholder="tr('IP или домен')" spellcheck="false"><div v-if="d.errs.host" class="fld-err">{{ d.errs.host }}</div></div>
         <div><label class="lbl">{{ tr('Порт') }}</label><input v-model.number="d.port" class="fld mono" :class="{ err: d.errs.port }" type="number" min="1" max="65535"></div>
+        <JumpSelect :d="d" />
       </div>
       <div>
         <h3 class="h3">{{ tr('Пользователи') }}</h3>
@@ -94,13 +96,12 @@ const testColor = () => ({ bad: 'var(--bad)', ok: 'var(--ok)' } as Record<string
         <div v-if="d.adv" class="row2" style="margin-top:10px">
           <div><label class="lbl">{{ tr('Начальная папка') }}</label><input v-model="d.startDir" class="fld mono" :placeholder="tr('домашняя')" spellcheck="false"></div>
           <div><label class="lbl">{{ tr('Keepalive, с') }}</label><input v-model.number="d.keepalive" class="fld mono" type="number"></div>
-          <div><label class="lbl">{{ tr('Через jump-хост') }}</label><select class="fld" disabled><option>{{ tr('Нет') }}</option></select></div>
         </div>
       </div>
     </div>
     <div class="dlg-f">
       <button v-if="d.id" class="btn dghost" @click="deleteFromCard(d)"><Icon n="trash" s="s" />{{ tr('Удалить') }}</button>
-      <button class="btn sec" :disabled="d.test?.state === 'run'" :title="tr('Проверить подключение')" @click="testServer(d)">{{ tr('Проверить') }}</button>
+      <button class="btn sec" :disabled="d.busy || d.test?.state === 'run'" :title="tr('Проверить подключение')" @click="testServer(d)">{{ tr('Проверить') }}</button>
       <span v-if="d.test" class="st test-st" :title="d.test.state === 'run' ? '' : d.test.text" :style="{ color: testColor() }">
         <span v-if="d.test.state === 'run'" class="spinner" style="width:14px;height:14px"></span><span class="ell">{{ d.test.state === 'run' ? d.test.text || tr('Проверка…') : d.test.text }}</span></span>
       <div class="grow"></div>

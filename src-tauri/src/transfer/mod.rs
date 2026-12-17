@@ -739,13 +739,12 @@ impl Transfers {
             }
         }
         // An editor save that failed for the lack of a link goes up once the server is back.
-        const LINK: [&str; 4] = ["NET", "TIMEOUT", "DROPPED", "DISCONNECTED"];
         let edits: Vec<u64> = self
             .inner()
             .recs
             .iter()
             .filter(|r| r.item.is_edit() && r.item.state == St::Err && r.item.to.src == server)
-            .filter(|r| r.item.err.as_ref().and_then(|e| e.get("code")).and_then(|c| c.as_str()).is_some_and(|c| LINK.contains(&c)))
+            .filter(|r| r.item.err.as_ref().is_some_and(link_failure))
             .map(|r| r.item.id)
             .collect();
         for id in edits {
@@ -882,7 +881,8 @@ impl Transfers {
         // relay: its folders are 0700 until it sets their modes at its end.
         let relay_began = !resume.direct && (!resume.parts.is_empty() || resume.files > 0 || !resume.made.is_empty());
         let direct = !from.is_local()
-            && !to.is_local()
+            // An ssh client on the source cannot honour the destination's Kite route.
+            && to.conn().is_some_and(|c| c.session.route.is_empty())
             && item.from.src != item.to.src
             && !item.relay
             && !item.is_edit()
@@ -1266,9 +1266,30 @@ fn free_name(taken: &HashSet<String>, name: &str, dir: bool, key: impl Fn(&str) 
     (2..).map(|n| format!("{stem} ({n}){ext}")).find(|c| !taken.contains(&key(c))).unwrap_or_default()
 }
 
+/// Queue errors are persisted as JSON. A jump wraps the original connection error.
+fn link_failure(mut err: &Value) -> bool {
+    while err.get("code").and_then(Value::as_str) == Some("JUMP") {
+        let Some(cause) = err.get("cause") else { return false };
+        err = cause;
+    }
+    matches!(err.get("code").and_then(Value::as_str), Some("NET" | "TIMEOUT" | "DROPPED" | "DISCONNECTED"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retry_editor_saves_only_after_link_failures() {
+        let jump = |cause| Error::Jump { server: "edge".into(), cause: Box::new(cause) };
+        let retry = |e: Error| link_failure(&serde_json::to_value(e).unwrap());
+        assert!(retry(Error::Disconnected));
+        assert!(retry(jump(Error::Timeout { addr: "db".into() })));
+        assert!(retry(jump(jump(Error::Net { addr: "db".into(), reason: "reset".into() }))));
+        assert!(!retry(jump(Error::AuthPass)));
+        assert!(!retry(jump(Error::HostkeyRejected)));
+        assert!(!retry(Error::RouteChanged));
+    }
 
     #[test]
     fn free_names() {

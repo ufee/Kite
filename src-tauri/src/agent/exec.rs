@@ -86,7 +86,7 @@ impl Agent {
             (None, true) => Stdin::Stream(conn.take_stdin().ok_or_else(|| Refusal::new(ErrorCode::Internal, "no stdin stream"))?),
             (None, false) => Stdin::None,
         };
-        let (server, mode) = self.find(&code, card.as_deref())?;
+        let (server, mode, route) = self.find(&code, card.as_deref())?;
         let code = server.code.clone();
         let user = user.filter(|u| !u.is_empty()).unwrap_or_else(|| server.default_user.clone());
         let entry = |decision: &'static str| Entry {
@@ -115,7 +115,7 @@ impl Agent {
 
         let decision = match mode {
             Mode::Trusted => "auto",
-            Mode::Ask30 if self.granted(&server.id, &user) => "granted",
+            Mode::Ask30 if self.granted(&server, &user, &route) => "granted",
             _ => {
                 conn.send(Event::Pending);
                 let view = AskView {
@@ -134,7 +134,8 @@ impl Agent {
                 match self.ask(view, &mut cancel).await {
                     Ok(Answer::Run) => "run",
                     Ok(Answer::Allow30) if mode == Mode::Ask30 => {
-                        lock(&self.grants).insert((server.id.clone(), user.clone()), Instant::now() + super::GRANT);
+                        let grant = super::Grant::new(&server, &route);
+                        lock(&self.grants).insert((server.id.clone(), user.clone()), grant);
                         "allow30"
                     }
                     Ok(Answer::Allow30) => "run",
@@ -198,7 +199,13 @@ impl Agent {
         };
         let session = match session {
             Ok(s) => s,
-            Err(Error::HostkeyChanged { .. }) => return refuse(Refusal::new(ErrorCode::HostkeyChanged, "the host key is not the one on record")),
+            Err(e) if matches!(e.root(), Error::HostkeyChanged { .. }) => {
+                return refuse(Refusal::new(ErrorCode::HostkeyChanged, "a host key on the SSH route is not the one on record"));
+            }
+            Err(Error::Jump { .. } | Error::JumpRoute { .. }) => {
+                // A gateway can belong to a group the agent is not allowed to see.
+                return refuse(Refusal::new(ErrorCode::Connect, "a jump host failed; check the route in Kite"));
+            }
             Err(Error::HostkeyRejected) => {
                 let (host, port) = (server.host.trim(), server.port);
                 let addr = if host.contains(':') { format!("[{host}]:{port}") } else { format!("{host}:{port}") };
@@ -212,6 +219,9 @@ impl Agent {
         };
         if !session.verified {
             return refuse(Refusal::new(ErrorCode::HostCheckOff, "the open session was made with host key checking off; reconnect it in Kite"));
+        }
+        if session.route != route {
+            return refuse(Refusal::new(ErrorCode::AddressChanged, "the route changed; reconnect in Kite"));
         }
         if session.host != server.host.trim() || session.port != server.port {
             return refuse(Refusal::new(ErrorCode::AddressChanged, "the open session goes to an old address; reconnect it in Kite"));

@@ -167,7 +167,7 @@ impl Pool {
             let mut p = self.pairs();
             *p.users.entry(pair.clone()).or_default() += 1;
             match p.slots.get(&pair) {
-                Some(Slot::Live(_, c)) if !c.is_closed() => {
+                Some(Slot::Live(_, c)) if !c.is_closed() && self.ssh.check_route(server, &c.session).is_ok() => {
                     return Ok(Lease { pool: self.me.clone(), pair, conn: c.clone() });
                 }
                 Some(Slot::Pending(e, f)) => (*e, f.clone()),
@@ -208,7 +208,10 @@ impl Pool {
                 c.session.close().await;
                 Err(Error::Disconnected)
             }
-            (Ok(conn), None) => Ok(claim.lease(conn)),
+            (Ok(conn), None) => {
+                self.ssh.check_route(server, &conn.session)?;
+                Ok(claim.lease(conn))
+            }
             (Err(e), _) => Err(e),
         }
     }

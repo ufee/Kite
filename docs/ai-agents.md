@@ -28,6 +28,7 @@ The feature is **off by default**. Kite must be running: `kite-cli` talks to it 
 | No questions | yes | run without asking |
 
 - An allowance for 30 minutes belongs to the server and user, for any agent, until Kite closes: Kite cannot tell agents apart for real, so it does not pretend to.
+- In **Ask, 30 minutes allowed** mode, Kite asks again for the next command if the address, port or jump chain changes.
 - A renamed group keeps its mode; a deleted one forgets it.
 - Agent commands need **Check host keys** on (Settings → Connections). With it off they are refused.
 - The settings live in `agent.json` in the [data folder](settings.md#where-data-is-kept), apart from the UI's own settings.
@@ -82,6 +83,8 @@ A portable Kite and an installed one keep apart: `kite-cli` talks to the Kite wh
 - Not there on purpose: anything that returns a secret, changes settings, host keys or groups, changes a server beyond its address, port and users, deletes a server, opens a terminal or copies files with SFTP.
 
 Exit codes of `kite-cli`: `run` returns the command's own code; `124` timeout, `130` stopped, `2` usage, `3` Kite is not running, `4` refused or declined, `5` connection or channel error (with `--ssh-exit`: `255` for all of these). A refusal is printed as `code: message`, for example `denied: declined in Kite`.
+
+Commands use the destination's saved route, including with `--fresh`. Kite uses the jump hosts only for forwarding, not for running commands on them. `kite-cli add` cannot assign a jump host: choose it in the server card. `update` preserves the route.
 
 ## The confirmation dialog
 

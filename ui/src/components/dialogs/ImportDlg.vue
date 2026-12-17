@@ -4,7 +4,7 @@ import { tr, trn } from '../../i18n';
 import { closeDlg } from '../../state/overlay';
 import { groupNames } from '../../state/servers';
 import {
-  allGroups, applyImport, copyAgent, copyExport, exportCount, exportJson, impDiff, impFile, impPaste, intoOf, NEW_GROUP, parseImport, parsedOf, SAMPLE, saveExport, statusColor,
+  allGroups, applyImport, copyAgent, copyExport, exportCount, exportJson, exportProblem, impDiff, impFile, impPaste, intoOf, NEW_GROUP, parseImport, parsedOf, SAMPLE, saveExport, statusColor,
 } from '../../state/importExport';
 import Icon from '../Icon.vue';
 
@@ -21,10 +21,13 @@ const FORMAT = `{ "version": 1,
           "description": "Web",
           "host": "203.0.113.17",
           "port": 22,
+          "jumpServer": "edge",
           "users": [
             { "name": "root", "default": true },
             { "name": "deploy",
-              "key": "deploy_ed25519" } ] } ] } ] }`;
+              "key": "deploy_ed25519" } ] },
+        { "code": "edge",
+          "host": "203.0.113.18" } ] } ] }`;
 const desc = (s: Record<string, any>) => s.desc ?? s.description;
 </script>
 
@@ -100,12 +103,13 @@ const desc = (s: Record<string, any>) => s.desc ?? s.description;
           <label class="chk"><input v-model="d.exportUsers" type="checkbox" class="cb">{{ tr('Пользователи и имена ключей') }}</label>
           <div class="faint" style="font-size:12px">{{ tr('Без паролей и ключей.') }}</div>
         </div>
-        <pre class="code scroll" style="min-height:0">{{ exportJson }}</pre>
+        <div v-if="exportProblem" class="note bad" style="align-self:start"><Icon n="warn" /><div>{{ exportProblem }}</div></div>
+        <pre v-else class="code scroll" style="min-height:0">{{ exportJson }}</pre>
       </div>
       <div class="dlg-f">
         <span class="faint">{{ trn(exportCount, 'сервер|сервера|серверов') }}</span><div class="grow"></div>
-        <button class="btn sec" @click="copyExport"><Icon n="copy" s="s" />{{ tr('Копировать') }}</button>
-        <button class="btn pri" :disabled="!exportCount" @click="saveExport">{{ tr('Сохранить') }}</button>
+        <button class="btn sec" :disabled="!exportJson" @click="copyExport"><Icon n="copy" s="s" />{{ tr('Копировать') }}</button>
+        <button class="btn pri" :disabled="!exportCount || !exportJson" @click="saveExport">{{ tr('Сохранить') }}</button>
       </div>
     </template>
   </div>

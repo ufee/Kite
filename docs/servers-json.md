@@ -29,6 +29,7 @@ A flat list works too: `{ "servers": [ ... ] }`, where each server may set its o
 | `code` | yes | Unique; Latin letters, digits, hyphen; starts with a letter or digit |
 | `host` | yes | IP or domain, no spaces |
 | `port` | no | 1–65535, default 22 |
+| `jumpServer` | no | Jump server `code`, e.g. `"edge"`. `null` selects direct access. Omit to keep the current route (direct for a new card) |
 | `description` | no | What runs on the server |
 | `users` | no | Default: one user `root` |
 | `users[].name` | yes | Unique within the server |
@@ -36,6 +37,8 @@ A flat list works too: `{ "servers": [ ... ] }`, where each server may set its o
 | `users[].default` | no | The default login; otherwise the first user |
 
 Passwords, passphrases and private keys never go into this file. Maximum size 2 MB.
+
+A jump can appear later in the file or already exist in Kite. When exporting only some groups, include the jump servers too if the other PC does not have them. Kite rejects cycles, missing links and local `jumpServerId` values. Older versions without ProxyJump ignore `jumpServer`; upgrade before importing routed servers.
 
 ## Import
 
@@ -47,7 +50,7 @@ Without the dialog: **Copy JSON** on a server, a group or in the sort menu puts 
 
 ## Export
 
-Choose the groups and whether to include **Users and key names**, then **Save** to a file or **Copy** the JSON. The result has the same format and imports back as is.
+Choose the groups and whether to include **Users and key names**, then **Save** to a file or **Copy** the JSON. Kite exports direct connections as `"jumpServer": null` so importing them clears any previous jump host.
 
 ## Building it with an AI agent
 

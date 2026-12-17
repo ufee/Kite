@@ -21,6 +21,9 @@ pub struct Parsed {
     pub port: u16,
     pub users: Vec<ServerUser>,
     pub def_user: String,
+    /// Absent keeps an existing route; null requests direct access; a code names a jump server.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub jump_server: Option<Option<String>>,
     /// Empty: no group in the file, the UI names it in its language.
     pub group: String,
 }
@@ -39,6 +42,7 @@ pub enum ImportError {
     ImportPort { server: String },
     ImportUser { server: String, user: String },
     ImportKey { server: String, key: String },
+    ImportJump { server: String },
     ImportDup { server: String },
 }
 
@@ -119,11 +123,30 @@ pub fn parse(raw: &str) -> Res<Vec<Parsed>> {
     Ok(out)
 }
 
+/// Agent additions may not use another card's credentials to reach a new target.
+pub fn parse_for_agent(raw: &str) -> Res<Vec<Parsed>> {
+    let parsed = parse(raw)?;
+    if let Some(s) = parsed.iter().find(|s| matches!(s.jump_server, Some(Some(_)))) {
+        return Err(ImportError::ImportJump { server: s.code.clone() });
+    }
+    Ok(parsed)
+}
+
 fn server(s: &Map<String, Value>, group: &str) -> Res<Parsed> {
     let code = text(s.get("code"));
     if !valid_code(&code) {
         return Err(ImportError::ImportCode { server: code });
     }
+    // Never accept local ids or silently turn malformed references into direct connections.
+    if s.contains_key("jumpServerId") {
+        return Err(ImportError::ImportJump { server: code });
+    }
+    let jump_server = match s.get("jumpServer") {
+        None => None,
+        Some(Value::Null) => Some(None),
+        Some(Value::String(j)) if valid_code(j.trim()) => Some(Some(j.trim().to_owned())),
+        _ => return Err(ImportError::ImportJump { server: code }),
+    };
     let host = text(s.get("host"));
     if host.is_empty() || host.contains(char::is_whitespace) {
         return Err(ImportError::ImportHost { server: code });
@@ -164,6 +187,7 @@ fn server(s: &Map<String, Value>, group: &str) -> Res<Parsed> {
         port,
         users,
         def_user,
+        jump_server,
         group: if own.is_empty() { group.to_owned() } else { own },
     })
 }
@@ -171,6 +195,26 @@ fn server(s: &Map<String, Value>, group: &str) -> Res<Parsed> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn portable_routes_keep_absence_distinct_from_direct() {
+        let raw = r#"{"servers":[{"code":"db","host":"h","jumpServer":" edge-1 "},
+            {"code":"edge-1","host":"h","jumpServer":null},{"code":"old","host":"h"}]}"#;
+        let list = serde_json::to_value(parse(raw).unwrap()).unwrap();
+        assert_eq!(list[0]["jumpServer"], "edge-1");
+        assert_eq!(list[1].get("jumpServer"), Some(&Value::Null));
+        assert!(list[2].get("jumpServer").is_none());
+        assert_eq!(parse_for_agent(raw).unwrap_err(), ImportError::ImportJump { server: "db".into() });
+        assert!(parse_for_agent(r#"{"servers":[{"code":"db","host":"h"}]}"#).is_ok());
+    }
+
+    #[test]
+    fn rejects_nonportable_routes() {
+        for field in [r#""jumpServerId":"local-id""#, r#""jumpServer":"""#, r#""jumpServer":"bad code""#, r#""jumpServer":22"#, r#""jumpServer":false"#] {
+            let raw = format!(r#"{{"servers":[{{"code":"db","host":"h",{field}}}]}}"#);
+            assert_eq!(parse(&raw).unwrap_err(), ImportError::ImportJump { server: "db".into() });
+        }
+    }
 
     const SPEC: &str = r#"{ "version": 1,
       "groups": [
