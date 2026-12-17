@@ -1,5 +1,15 @@
 # Changelog
 
+## v26.12.12
+
+Reach private servers through one or more saved SSH jump hosts (ProxyJump).
+
+- Choose **Direct** or **Via** next to the address and port in the server card. Hover over **Connection** to see the full route. Existing connections stay direct.
+- **Test**, terminals, SFTP and `kite-cli` follow the same route. If a jump fails, Kite stops instead of trying a direct connection.
+- Transfers to a server behind a jump go through Kite, even with direct copying enabled.
+- Export and import routes by server code with `jumpServer`. Kite checks for loops and prevents deletion of a jump host still in use.
+- `kite-cli --version` now matches the app version.
+
 ## v26.12.11
 
 Two small fixes in Settings and the server card.
