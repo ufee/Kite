@@ -10,6 +10,7 @@ pub mod auth;
 pub mod keys;
 pub mod known_hosts;
 pub mod prompt;
+mod route;
 pub mod sftp;
 
 use std::{
@@ -51,7 +52,7 @@ use crate::{
     error::{Error, Result},
     log::{Log, State},
     msg,
-    store::{KeyMode, Server},
+    store::{Hop, KeyMode, Routes, Server, Store},
 };
 
 /// A running log row that ends as cancelled when its connect is dropped midway (a paused transfer).
@@ -125,6 +126,8 @@ pub struct Target {
     pub port: u16,
     pub user: String,
     pub keepalive: u32,
+    jump_server_id: Option<String>,
+    draft: bool,
 }
 
 impl Target {
@@ -157,6 +160,8 @@ enum HostMode {
     Ask,
     /// "Test" in the card: never ask, never write; report what we saw.
     Report,
+    /// A probe cannot continue through an unverified jump, even with public-key auth.
+    ReportJump,
     /// A connection an AI agent asked for: a new key is asked about for [`AGENT_HOSTKEY_WAIT`], a
     /// changed key is refused without a dialog, so an agent cannot put that question in front of the person.
     Agent,
@@ -301,6 +306,7 @@ pub struct Session {
     pub in_order: bool,
     /// The host key was checked against known_hosts (not opened with checking off).
     pub verified: bool,
+    pub(crate) route: Vec<Hop>,
     closing: AtomicBool,
 }
 
@@ -445,7 +451,7 @@ impl Ssh {
             shake.set_seen(HostSeen::Changed { old, new: fp });
             return false;
         }
-        if shake.mode == HostMode::Report {
+        if matches!(shake.mode, HostMode::Report | HostMode::ReportJump) {
             if let Some(old) = old {
                 self.log.err(src, "KEY", format!("{algo} {fp}"), "ключ хоста изменился");
                 shake.set_seen(HostSeen::Changed { old, new: fp });
@@ -503,13 +509,13 @@ impl Ssh {
     /* ----- one connection ----- */
 
     /// TCP, host key, login. The handshake slot is held until the login is done.
-    async fn handshake(self: &Arc<Self>, t: &Target, method: &Method, mode: HostMode) -> Result<Shaken> {
+    async fn handshake_via(self: &Arc<Self>, t: &Target, method: &Method, mode: HostMode, via: Option<&route::Jump>) -> Result<Shaken> {
         // A long look at the host key dialog can outlast the server's LoginGraceTime; the key is
         // saved by then, so one more try goes through without asking.
-        match self.handshake_once(t, method, mode).await {
+        match self.handshake_once(t, method, mode, via).await {
             Err((Error::Disconnected, true)) => {
                 self.log.ok(&t.code, "SSH", "Сервер закрыл вход, пока ждали ответа · повтор");
-                self.handshake_once(t, method, mode).await.map_err(|(e, _)| e)
+                self.handshake_once(t, method, mode, via).await.map_err(|(e, _)| e)
             }
             r => r.map_err(|(e, _)| e),
         }
@@ -520,26 +526,28 @@ impl Ssh {
         t: &Target,
         method: &Method,
         mode: HostMode,
+        via: Option<&route::Jump>,
     ) -> std::result::Result<Shaken, (Error, bool)> {
         let permit = self.handshakes.clone().acquire_owned().await.map_err(|e| (Error::ssh(e), false))?;
         let addr = t.addr();
         let src = t.code.as_str();
-        let row = RunRow { log: &self.log, row: Some(self.log.run(src, "TCP", msg!("Подключение к {addr}", addr = addr))) };
-        let started = Instant::now();
-        let stream = match tokio::time::timeout(TCP_TIMEOUT, TcpStream::connect((t.host.as_str(), t.port))).await {
-            Err(_) => {
-                row.done("нет ответа за 10 с", State::Err);
-                return Err((Error::Timeout { addr }, false));
-            }
-            Ok(Err(e)) => {
-                row.done(e.to_string(), State::Err);
-                return Err((Error::Net { addr, reason: e.to_string() }, false));
-            }
-            Ok(Ok(s)) => s,
+        let note = match via {
+            Some(jump) => msg!("Через {via} → {addr}", via = jump.code, addr = addr),
+            None => msg!("Подключение к {addr}", addr = addr),
         };
-        let _ = stream.set_nodelay(true);
-        #[cfg(windows)]
-        let _ = socket2::SockRef::from(&stream).set_send_buffer_size(SEND_BUFFER);
+        let row = RunRow::new(&self.log, self.log.run(src, "TCP", note));
+        let started = Instant::now();
+        let stream = match route::dial(t, via).await {
+            Err(e) => {
+                if matches!(e.root(), Error::Timeout { .. }) {
+                    row.done("нет ответа за 10 с", State::Err);
+                } else {
+                    row.done(e.to_string(), State::Err);
+                }
+                return Err((e, false));
+            }
+            Ok(s) => s,
+        };
         row.done(msg!("соединение установлено · {ms} мс", ms = started.elapsed().as_millis()), State::Ok);
 
         let known = known_hosts::hint_keys(&self.known_text().await, &t.host, t.port);
@@ -574,7 +582,11 @@ impl Ssh {
             dropped,
             fwd: agent_fwd::Forwards::default(),
         });
-        let connected = client::connect_stream(config, stream, Client { shake: shake.clone() }).await;
+        let client = Client { shake: shake.clone() };
+        let connected = match stream {
+            route::Transport::Tcp(s) => client::connect_stream(config, s, client).await,
+            route::Transport::Channel(s) => client::connect_stream(config, s, client).await,
+        };
         let seen = shake.seen.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let asked = shake.asked.load(Ordering::Relaxed);
         let mut handle = match connected {
@@ -595,7 +607,7 @@ impl Ssh {
         };
         let dropped = shake.dropped.subscribe();
         // Report mode never sends a password to a host it could not verify.
-        if let (HostSeen::Unverified(_), Method::Password(_)) = (&seen, method) {
+        if matches!(seen, HostSeen::Unverified(_)) && (mode == HostMode::ReportJump || matches!(method, Method::Password(_))) {
             return Ok(Shaken { handle, seen, dropped, fwd: shake.fwd.clone(), openssh: shake.openssh.load(Ordering::Relaxed) });
         }
         let who = auth::Who { permit: Some(&shake.permit), waited: Some(&shake.waited), ..t.who() };
@@ -619,7 +631,7 @@ impl Ssh {
     }
 
     async fn open_session(self: &Arc<Self>, t: &Target, method: &Method, mode: HostMode) -> Result<(Arc<Session>, watch::Receiver<bool>)> {
-        let Shaken { handle, dropped, fwd, openssh, seen } = self.handshake(t, method, mode).await?;
+        let (Shaken { handle, dropped, fwd, openssh, seen }, route) = self.handshake(t, method, mode).await?;
         let verified = matches!(seen, HostSeen::Known | HostSeen::Trusted);
         let sftp::Opened { raw: sftp, version, home, posix_rename, in_order } = match sftp::open(&handle).await {
             Ok(v) => v,
@@ -633,7 +645,7 @@ impl Ssh {
         // Other servers announce `limits@openssh.com` too (Apache MINA SSHD), and may answer READDIR
         // out of order: the version line has to agree.
         let in_order = in_order && openssh;
-        let s = Session { handle, host: t.host.clone(), port: t.port, fwd, sftp, home, code: t.code.clone(), posix_rename, in_order, verified, closing: AtomicBool::new(false) };
+        let s = Session { handle, host: t.host.clone(), port: t.port, fwd, sftp, home, code: t.code.clone(), posix_rename, in_order, verified, route, closing: AtomicBool::new(false) };
         Ok((Arc::new(s), dropped))
     }
 
@@ -647,6 +659,8 @@ impl Ssh {
             port: server.port,
             user: user.to_owned(),
             keepalive: server.keepalive,
+            jump_server_id: server.jump_server_id.clone(),
+            draft: false,
         }
     }
 
@@ -674,12 +688,17 @@ impl Ssh {
     pub async fn open_for_agent(self: &Arc<Self>, server: &Server, user: &str) -> Result<Arc<Session>> {
         let t = Self::target(server, user);
         let method = Self::method_for(server, user).await?;
-        self.open_session(&t, &method, HostMode::Agent).await.map(|(s, _)| s)
+        let (session, _) = self.open_session(&t, &method, HostMode::Agent).await?;
+        self.check_route(&server.id, &session)?;
+        Ok(session)
     }
 
     pub fn session_live(&self, server: &str, user: &str) -> Result<Arc<Session>> {
         match self.slots().get(&(server.to_owned(), user.to_owned())) {
-            Some(Slot::Live { session, .. }) if !session.is_closed() => Ok(session.clone()),
+            Some(Slot::Live { session, .. }) if !session.is_closed() => {
+                self.check_route(server, session)?;
+                Ok(session.clone())
+            }
             _ => Err(Error::Disconnected),
         }
     }
@@ -710,7 +729,10 @@ impl Ssh {
         let fut = {
             let mut slots = self.slots();
             match slots.get(&pair) {
-                Some(Slot::Live { session, .. }) if !session.is_closed() => return Ok(session.clone()),
+                Some(Slot::Live { session, .. }) if !session.is_closed() => {
+                    self.check_route(&server.id, session)?;
+                    return Ok(session.clone());
+                }
                 Some(Slot::Pending { fut, .. }) => fut.clone(),
                 _ => {
                     let epoch = self.epoch.fetch_add(1, Ordering::Relaxed);
@@ -725,7 +747,9 @@ impl Ssh {
                 }
             }
         };
-        fut.await
+        let session = fut.await?;
+        self.check_route(&server.id, &session)?;
+        Ok(session)
     }
 
     async fn establish(self: Arc<Self>, server: Server, user: String, epoch: u64, mode: HostMode) -> Result<Arc<Session>> {
@@ -821,9 +845,8 @@ impl Ssh {
                 return; // disconnected by the user meanwhile
             }
             // The card may have changed the address or the key since the session was opened.
-            if let Some(saved) = self.saved(&server.id).await {
-                server = saved;
-            }
+            let Some(saved) = self.saved(&server.id).await else { break };
+            server = saved;
             self.log.ok(&server.code, "SSH", msg!("Повторное подключение · попытка {n}", n = k + 1));
             match self.connect(&server, &user).await {
                 Ok(_) => {
@@ -831,7 +854,7 @@ impl Ssh {
                     break;
                 }
                 // A login or host key problem will not fix itself by waiting.
-                Err(Error::Timeout { .. } | Error::Net { .. } | Error::Disconnected | Error::Dropped { .. } | Error::Ssh { .. }) => continue,
+                Err(e) if matches!(e.root(), Error::Timeout { .. } | Error::Net { .. } | Error::Disconnected | Error::Dropped { .. } | Error::Ssh { .. }) => continue,
                 Err(_) => break,
             }
         }
@@ -897,7 +920,7 @@ impl Ssh {
         let t = d.target();
         let method = d.method().await?;
         let started = Instant::now();
-        let Shaken { handle, seen, .. } = self.handshake(&t, &method, HostMode::Report).await?;
+        let (Shaken { handle, seen, .. }, _) = self.handshake(&t, &method, HostMode::Report).await?;
         let ms = started.elapsed().as_millis() as u64;
         let _ = handle.disconnect(Disconnect::ByApplication, "", "en").await;
         let password = matches!(method, Method::Password(_));
@@ -933,7 +956,7 @@ impl Ssh {
         }
         let check = Method::Keys(check_with.unwrap_or(source));
         match self.handshake(&t, &check, HostMode::Ask).await {
-            Ok(Shaken { handle: h, .. }) => {
+            Ok((Shaken { handle: h, .. }, _)) => {
                 let _ = h.disconnect(Disconnect::ByApplication, "", "en").await;
                 self.log.ok(&t.code, "KEY", "Контрольный вход по ключу прошёл");
                 Ok(())
@@ -951,6 +974,7 @@ impl Ssh {
 #[serde(rename_all = "camelCase")]
 pub struct Draft {
     pub id: Option<String>,
+    pub jump_server_id: Option<String>,
     pub code: String,
     pub host: String,
     pub port: u16,
@@ -973,6 +997,8 @@ impl Draft {
             port: self.port,
             user: self.user.clone(),
             keepalive: 0,
+            jump_server_id: self.jump_server_id.clone(),
+            draft: true,
         }
     }
 

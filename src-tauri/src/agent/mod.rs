@@ -27,7 +27,7 @@ use tokio::sync::{Semaphore, oneshot, watch};
 use crate::{
     log::Log,
     ssh::Ssh,
-    store::{Server, ServerConfig, Store, import},
+    store::{Hop, Routes, Server, ServerConfig, Store, import},
 };
 
 /// Commands running at once, over all servers.
@@ -176,6 +176,11 @@ struct Open {
     tx: oneshot::Sender<Answer>,
 }
 
+struct Grant {
+    until: Instant,
+    route: Vec<Hop>,
+}
+
 pub struct Agent {
     app: AppHandle,
     ssh: Arc<Ssh>,
@@ -184,7 +189,7 @@ pub struct Agent {
     dir: PathBuf,
     policy: Mutex<Policy>,
     /// "Allow for 30 minutes": server id and user, until.
-    grants: Mutex<HashMap<(String, String), Instant>>,
+    grants: Mutex<HashMap<(String, String), Grant>>,
     asks: Mutex<HashMap<u64, Open>>,
     running: Mutex<HashMap<u64, (Running, watch::Sender<bool>)>>,
     per_session: Mutex<HashMap<(String, String), usize>>,
@@ -396,11 +401,11 @@ impl Agent {
     }
 
     /// The server an agent named by its code or its card id, if it may see it.
-    fn find(&self, code: &str, id: Option<&str>) -> Result<(Server, Mode), Refusal> {
+    fn find(&self, code: &str, id: Option<&str>) -> Result<(Server, Mode, Vec<Hop>), Refusal> {
         let cfg = self.config();
         let p = self.policy();
-        cfg.servers
-            .into_iter()
+        let (server, mode) = cfg.servers
+            .iter()
             .find(|s| match id {
                 Some(id) => s.id == id,
                 None => s.code == code,
@@ -410,14 +415,23 @@ impl Agent {
                 (s, m)
             })
             .filter(|(_, m)| m.visible())
-            .ok_or_else(|| Refusal::new(ErrorCode::NotFound, format!("no server {}", id.unwrap_or(code))))
+            .ok_or_else(|| Refusal::new(ErrorCode::NotFound, format!("no server {}", id.unwrap_or(code))))?;
+        let server = server.clone();
+        let mut path = Vec::new();
+        if let Some(jump) = &server.jump_server_id {
+            let invalid = |_| Refusal::new(ErrorCode::Connect, "invalid jump route; check it in Kite");
+            let routes = Routes::new(cfg).map_err(invalid)?;
+            let hops = routes.resolve(&server.id, &server.code, Some(jump)).map_err(invalid)?;
+            path.extend(hops.into_iter().map(Hop::from));
+        }
+        Ok((server, mode, path))
     }
 
-    fn granted(&self, server: &str, user: &str) -> bool {
+    fn granted(&self, server: &str, user: &str, route: &[Hop]) -> bool {
         let mut g = lock(&self.grants);
         let key = (server.to_owned(), user.to_owned());
         match g.get(&key) {
-            Some(until) if *until > Instant::now() => true,
+            Some(grant) if grant.until > Instant::now() && grant.route == route => true,
             Some(_) => {
                 g.remove(&key);
                 false
@@ -428,7 +442,7 @@ impl Agent {
 
     /// Servers for the import dialog: all new, into a group the agent may see.
     pub(super) async fn add(&self, peer: &Peer, json: &str, group: &str, cancel: &mut watch::Receiver<bool>) -> Result<Vec<CardId>, Refusal> {
-        let mut parsed = import::parse(json).map_err(|e| {
+        let mut parsed = import::parse_for_agent(json).map_err(|e| {
             let code = serde_json::to_value(&e).ok().and_then(|v| v["code"].as_str().map(str::to_owned)).unwrap_or_default();
             Refusal::new(ErrorCode::Import, code)
         })?;
@@ -488,7 +502,7 @@ impl Agent {
     /// A new address drops the open sessions and the 30-minute permissions of the card; its host
     /// key is checked at the next login as for a new server.
     pub(super) async fn update(&self, peer: &Peer, call: UpdateCall, cancel: &mut watch::Receiver<bool>) -> Result<(String, String, Vec<String>), Refusal> {
-        let (server, mode) = self.find(&call.server, call.id.as_deref())?;
+        let (server, mode, _) = self.find(&call.server, call.id.as_deref())?;
         let host = call.host.map(|h| h.trim().to_owned());
         if host.as_ref().is_some_and(|h| h.is_empty() || h.len() > 255 || h.chars().any(|c| c.is_whitespace() || c.is_control())) {
             return Err(Refusal::new(ErrorCode::BadRequest, "bad host"));

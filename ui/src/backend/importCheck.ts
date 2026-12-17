@@ -21,6 +21,7 @@ export function importWords(e: ImportFail): BackendError {
       case 'IMPORT_USER': return tr('У сервера {c} неверный или повторный пользователь {u}', { c, u: e.user || '""' });
       case 'IMPORT_KEY': return tr('У сервера {c} ключ {k}: нужно только имя файла из ~/.ssh', { c, k: e.key });
       case 'IMPORT_DUP': return tr('Сервер {c} в файле дважды', { c });
+      case 'IMPORT_JUMP': return tr('Некорректный маршрут сервера {c}', { c });
       default: return tr('Ошибка формата');
     }
   })();
@@ -53,6 +54,9 @@ export function parseServers(raw: string): ImportServer[] {
     if (!host || /\s/.test(host)) fail('IMPORT_HOST', { server: code });
     const p = str(s.port), port = s.port == null ? 22 : /^\d{1,5}$/.test(p) ? Number(p) : 0;
     if (port < 1 || port > 65535) fail('IMPORT_PORT', { server: code });
+    if ('jumpServerId' in s || (s.jumpServer != null && (typeof s.jumpServer !== 'string' || !CODE.test(s.jumpServer.trim())))) {
+      fail('IMPORT_JUMP', { server: code });
+    }
     const users: { name: string; key: string }[] = [];
     let def = '';
     for (const u of Array.isArray(s.users) ? s.users : []) {
@@ -65,7 +69,8 @@ export function parseServers(raw: string): ImportServer[] {
     if (!users.length) users.push({ name: 'root', key: 'auto' });
     if (seen.has(code)) fail('IMPORT_DUP', { server: code });
     seen.add(code);
-    out.push({ code, desc: str(s.description), host, port, users, defUser: def || users[0].name, group: str(s.group) || group });
+    out.push({ code, desc: str(s.description), host, port, users, defUser: def || users[0].name, group: str(s.group) || group,
+      ...('jumpServer' in s ? { jumpServer: s.jumpServer?.trim() ?? null } : {}) });
   }
   return out;
 }

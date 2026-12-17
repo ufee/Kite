@@ -83,6 +83,8 @@ A portable Kite and an installed one keep apart: `kite-cli` talks to the Kite wh
 
 Exit codes of `kite-cli`: `run` returns the command's own code; `124` timeout, `130` stopped, `2` usage, `3` Kite is not running, `4` refused or declined, `5` connection or channel error (with `--ssh-exit`: `255` for all of these). A refusal is printed as `code: message`, for example `denied: declined in Kite`.
 
+Commands use the destination's saved route, including with `--fresh`. Kite uses the jump hosts only for forwarding, not for running commands on them. `kite-cli add` cannot assign a jump host: choose it in the server card. `update` preserves the route.
+
 ## The confirmation dialog
 
 - **Calls itself**: the name the agent gave, and the program at the other end of the pipe as the OS reports it.

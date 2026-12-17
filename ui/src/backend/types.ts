@@ -21,6 +21,8 @@ export interface Server {
   description: string;
   host: string;
   port: number;
+  /** Only null or absent means direct. Never fall back to direct for a broken reference. */
+  jumpServerId?: ServerId | null;
   users: ServerUser[];
   defaultUser: string;
   keyMode: 'auto' | 'file';
@@ -48,10 +50,11 @@ export interface Entry {
 export type ErrCode =
   | 'ENOENT' | 'ENOTDIR' | 'EACCES' | 'EEXIST' | 'EINVAL' | 'BAD_PATH' | 'NO_EXEC'
   | 'TIMEOUT' | 'NET' | 'DROPPED' |'AUTH_KEY' | 'AUTH_PASS' | 'NO_SECRET' | 'AUTH_MULTI' | 'AUTH_METHODS' | 'HOSTKEY_REJECTED' | 'HOSTKEY_CHANGED'
+  | 'JUMP' | 'JUMP_ROUTE' | 'ROUTE_CHANGED'
   | 'KEY_FILE' | 'NO_PUBKEY' | 'KEY_CHECK' | 'PASSPHRASE' | 'KEYCHAIN' | 'SSH' | 'CANCELLED' | 'DISCONNECTED'
   | 'SERVER_GONE' | 'BAD_NAME' | 'NAME_CLASH' | 'SOURCE_CHANGED' | 'SERVER_CHANGED' | 'EDIT_WAITS' | 'EDIT_BIG' | 'NOT_REGULAR' | 'DIRECT_FAILED'
   | 'IMPORT_BIG' | 'IMPORT_JSON' | 'IMPORT_VERSION' | 'IMPORT_NO_GROUPS' | 'IMPORT_CODE' | 'IMPORT_HOST' | 'IMPORT_PORT'
-  | 'IMPORT_USER' | 'IMPORT_KEY' | 'IMPORT_DUP'
+  | 'IMPORT_USER' | 'IMPORT_KEY' | 'IMPORT_DUP' | 'IMPORT_JUMP'
   /** The operation arrives in a later stage. */
   | 'NOT_YET';
 
@@ -168,6 +171,8 @@ export interface BatchReport {
 /** A server of an imported servers.json, checked. An empty group: the file has none. */
 export interface ImportServer {
   code: string;
+  /** Portable server code; absent keeps the saved route, explicit null selects direct. */
+  jumpServer?: string | null;
   desc: string;
   host: string;
   port: number;
@@ -238,6 +243,7 @@ export interface ServerDraft {
   code: string;
   host: string;
   port: number;
+  jumpServerId?: ServerId | null;
   user: string;
   keyMode: 'auto' | 'file';
   keyFile: string;

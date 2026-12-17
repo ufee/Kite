@@ -29,6 +29,9 @@ pub struct Server {
     pub description: String,
     pub host: String,
     pub port: u16,
+    /// A saved card, not a host name or a copy of its credentials. Absent means direct.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub jump_server_id: Option<String>,
     pub users: Vec<ServerUser>,
     pub default_user: String,
     pub key_mode: KeyMode,
@@ -48,6 +51,7 @@ impl Default for Server {
             description: String::new(),
             host: String::new(),
             port: 22,
+            jump_server_id: None,
             users: Vec::new(),
             default_user: String::new(),
             key_mode: KeyMode::Auto,

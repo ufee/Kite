@@ -34,12 +34,13 @@
 - **A queue that survives failures.** Pause, resume, cancel, retry; a lost connection is retried after 1, 3, 10 and 30 s, and unfinished items come back after a restart.
 - **Made for many servers.** Groups you sort by drag and drop, search by name, description and address, a **Ctrl K** palette, import from [servers.json](docs/servers-json.md) or straight from the clipboard: copy a server or a group as JSON, paste it into another group or another Kite.
 - **Switch user in two clicks.** A server keeps several logins, each with its own key. The user chip in the pane header lists them: pick one and the pane reopens as that user. The same from the server's menu in the sidebar, or `user@code` in the palette.
+- **Jump hosts (ProxyJump).** Pick another saved server in the [server card](docs/user-guide.md#jump-hosts-proxyjump). Kite follows the chain for terminals, files and CLI commands.
 - **Works with your OpenSSH setup.** The same `~/.ssh/known_hosts`, the OpenSSH agent and the keys in `~/.ssh`.
 - **Careful with secrets.** Passwords live in the OS keychain, passphrases are never stored, neither reaches the log; the interface has no file system access.
 - **AI agents without your keys.** Claude Code, Codex or Cursor list your servers and run commands through Kite: `kite-cli` with a skill, or MCP. Kite logs in itself and returns only the output; off by default, a mode for each group, and a command you confirm in Kite unless you choose otherwise. See [AI agents](docs/ai-agents.md).
 - **Small.** A Rust core in the system WebView: v26.12.2 is a 4.8 MB installer on Windows and a 7.6 MB `tar.gz` on Linux.
 
-Not there yet: jump hosts, port forwarding, two-factor logins, signed builds.
+Not there yet: port forwarding, two-factor logins, signed builds.
 
 ## Install
 

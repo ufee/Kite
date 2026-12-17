@@ -8,7 +8,10 @@
 //! the core will connect with them, and unknown fields (a password by mistake) never reach the disk.
 
 pub mod import;
+mod routes;
 mod servers;
+
+pub use routes::{Hop, Routes};
 
 use std::fs;
 use std::io::Write;
@@ -46,12 +49,14 @@ pub struct Store {
     dir: PathBuf,
     /// One writer at a time: the session timer and the close handler may race.
     write: Mutex<()>,
+    /// A save can invalidate a pending or pooled route. Never read the disk on each SFTP request.
+    routes: std::sync::RwLock<Option<Routes>>,
 }
 
 impl Store {
     pub fn new(dir: PathBuf) -> std::io::Result<Self> {
         fs::create_dir_all(dir.join("terms"))?;
-        Ok(Self { dir, write: Mutex::new(()) })
+        Ok(Self { dir, write: Mutex::new(()), routes: std::sync::RwLock::new(None) })
     }
 
     pub fn load_doc(&self, doc: Doc) -> Option<Value> {
@@ -76,7 +81,17 @@ impl Store {
     }
 
     pub fn save_servers(&self, cfg: &ServerConfig) -> std::io::Result<()> {
-        self.write_json(&self.dir.join("servers.json"), cfg)
+        let invalid = |e: crate::error::Error| std::io::Error::new(std::io::ErrorKind::InvalidInput, e.to_string());
+        let routes = Routes::new(cfg.clone()).map_err(invalid)?;
+        routes.validate().map_err(invalid)?;
+        let mut current = self.routes.write().unwrap_or_else(|e| e.into_inner());
+        self.write_json(&self.dir.join("servers.json"), cfg)?;
+        *current = Some(routes);
+        Ok(())
+    }
+
+    pub fn route_matches(&self, id: &str, host: &str, port: u16, path: &[Hop]) -> bool {
+        self.routes.read().unwrap_or_else(|e| e.into_inner()).as_ref().is_none_or(|r| r.matches(id, host, port, path))
     }
 
     pub fn load_term(&self, id: u32) -> Option<String> {
@@ -178,6 +193,28 @@ mod tests {
         assert!(dir.join("settings.bad").exists());
         assert!(!dir.join("settings.json").exists());
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn route_edits_invalidate_old_connections_but_failed_saves_do_not() {
+        let (store, _) = temp_store("routes");
+        let mut cfg: ServerConfig = serde_json::from_value(json!({"servers":[
+            {"id":"a", "host":"a", "defaultUser":"ops", "users":[{"name":"ops"}]},
+            {"id":"b", "host":"b", "defaultUser":"deploy", "users":[{"name":"deploy"}]}
+        ]})).unwrap();
+        store.save_servers(&cfg).unwrap();
+        assert!(store.route_matches("b", "b", 22, &[]));
+        cfg.servers[1].jump_server_id = Some("a".into());
+        store.save_servers(&cfg).unwrap();
+        let path = [Hop::from(&cfg.servers[0])];
+        assert!(!store.route_matches("b", "b", 22, &[]));
+        assert!(store.route_matches("b", "b", 22, &path));
+        cfg.servers[0].jump_server_id = Some("b".into());
+        assert!(store.save_servers(&cfg).is_err());
+        assert!(store.load_servers().unwrap().servers[0].jump_server_id.is_none());
+        assert!(store.route_matches("b", "b", 22, &path));
+        cfg.servers.remove(0);
+        assert!(store.save_servers(&cfg).is_err());
     }
 
     #[test]

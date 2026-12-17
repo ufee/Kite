@@ -8,6 +8,8 @@ import { paneFor, panes, setSource } from './panes';
 import { terms } from './terms';
 import { transfersOn } from './queue';
 import { ui } from './prefs';
+import { jumpDependents, jumpRoute } from '../util/jumps';
+import { jumpWords } from '../backend/jumpWords';
 
 type Card = Record<string, any>;
 
@@ -25,6 +27,7 @@ export async function openServer(id: ServerId | null, focusNewUser = false, grou
         users: [{ name: 'root', key: 'auto' }], defUser: 'root', keyMode: 'auto', keyFile: '',
         pass: '', install: true, hasPass: false, busy: false, adv: false, keepalive: 30, startDir: '', fp: null, test: null, errs: {},
       };
+  d.jumpServerId = s?.jumpServerId ?? null;
   if (focusNewUser) d.users.push({ name: '', key: 'auto' });
   ask('server', d);
   const live = dlg.value!.data; // the reactive copy the dialog renders
@@ -44,14 +47,23 @@ export function removeUser(d: Card, k: number) {
 }
 
 const draftOf = (d: Card): ServerDraft => ({
-  id: d.id, code: d.code.trim(), host: d.host.trim(), port: +d.port, user: d.defUser || 'root',
+  id: d.id, code: d.code.trim(), host: d.host.trim(), port: +d.port, user: d.defUser || 'root', jumpServerId: d.jumpServerId ?? null,
   keyMode: d.keyMode, keyFile: d.keyFile, password: d.pass, authPass: !!srvBy(d.id)?.authPass,
 });
 
+function routeError(d: Card) {
+  const { error } = jumpRoute(new Map(servers.map(s => [s.id, s])), draftOf(d));
+  return error ? jumpWords(error.problem, error.server) : '';
+}
+
 export async function testServer(d: Card) {
+  const text = routeError(d);
+  if (text) { d.test = { state: 'bad', text }; return showError(); }
   d.test = { state: 'run' };
+  const test = d.test;
   const r = await backend.sshTest(draftOf(d));
-  d.test = { state: r.ok ? 'ok' : 'bad', text: r.text };
+  // Selecting a different route invalidates a test still in flight.
+  if (d.test === test) d.test = { state: r.ok ? 'ok' : 'bad', text: r.text };
 }
 export async function chooseKeyFile(d: Card) {
   const f = await backend.pickKeyFile();
@@ -116,6 +128,8 @@ async function save(d: Card) {
   else if (servers.some(s => s.code === d.code && s.id !== d.id)) errs.code = tr('Такое имя уже есть');
   if (!d.host) errs.host = tr('Нужен адрес');
   if (!(d.port > 0 && d.port < 65536)) errs.port = tr('Порт от 1 до 65535');
+  const route = routeError(d);
+  if (route) errs.route = route;
   d.users = d.users.filter((u: { name: string }) => u.name.trim());
   if (!d.users.length) errs.users = tr('Нужен хотя бы один пользователь');
   d.errs = errs;
@@ -137,9 +151,10 @@ async function save(d: Card) {
     code: d.code, group: d.group.trim() || tr('Без группы'), description: d.desc.trim(), host: d.host, port: +d.port,
     users: d.users.map((u: { name: string; key: string }) => ({ name: u.name.trim(), key: u.key })),
     defaultUser: d.defUser, keyMode: d.keyMode, keyFile: d.keyFile, authPass,
-    startDir: d.startDir.trim(), keepalive: Math.max(0, +d.keepalive || 0),
+    startDir: d.startDir.trim(), keepalive: Math.max(0, +d.keepalive || 0), jumpServerId: d.jumpServerId ?? null,
   };
   const id: ServerId = was?.id ?? newServerId();
+  const changedRoute = was && ((was.jumpServerId ?? null) !== fields.jumpServerId || was.host !== fields.host || was.port !== fields.port || was.defaultUser !== fields.defaultUser);
   // A password-only server keeps its password in the OS keychain; key login drops it. The keychain
   // goes first: if it fails, the list stays as it was and the card stays open with the error.
   if (authPass && d.pass) {
@@ -150,26 +165,55 @@ async function save(d: Card) {
       return showError();
     }
   }
-  if (was) {
-    // The old address keeps its known_hosts record: the file is shared with ssh and git, and
-    // other servers may point there. The new address is checked on its own.
-    Object.assign(was, fields);
-    toast(tr('{c} сохранён', { c: d.code }), 'ok');
-  } else {
-    servers.push({ id, ...fields });
-    toast(tr('{c} добавлен в {g}', { c: d.code, g: fields.group }), 'ok', { label: 'Открыть', run: () => { const i = paneFor(id); ui.focus = i; setSource(i, id); } });
+  // Never announce or keep a new route locally if the core rejected the save. The old address
+  // keeps its known_hosts record: the file is shared with ssh, git and other cards.
+  const previous = was && { ...was, jumpServerId: was.jumpServerId ?? null };
+  if (was) Object.assign(was, fields);
+  else servers.push({ id, ...fields });
+  try {
+    await saveServers();
+  } catch {
+    if (was) Object.assign(was, previous);
+    else {
+      const index = servers.findIndex(s => s.id === id);
+      if (index >= 0) servers.splice(index, 1);
+    }
+    toast('Не удалось сохранить список серверов', 'bad');
+    return;
   }
-  if (was?.authPass && (!authPass || wasUser !== d.defUser)) await backend.secretDelete(id, wasUser).catch(() => undefined);
+  if (previous?.authPass && (!authPass || wasUser !== d.defUser)) await backend.secretDelete(id, wasUser).catch(() => undefined);
   d.pass = '';
-  // Past the keychain the save goes through even if the card was closed meanwhile; only the card
-  // itself is closed, never a dialog that opened above it.
-  await saveServers();
+  if (was) toast(tr('{c} сохранён', { c: d.code }), 'ok');
+  else toast(tr('{c} добавлен в {g}', { c: d.code, g: fields.group }), 'ok', { label: 'Открыть', run: () => { const i = paneFor(id); ui.focus = i; setSource(i, id); } });
+  if (changedRoute) warnRouteChange([id]);
   closeDlg(true, dlgOf(d));
+}
+
+/** Existing sessions keep running. A new request must not silently reuse their old route. */
+export function warnRouteChange(ids: ServerId[]) {
+  if (!ids.length) return;
+  const affected = new Set([...ids, ...jumpDependents(servers, ids).map(s => s.id)]);
+  const active = new Set(Object.entries(sessions).filter(([, state]) => state !== 'bad').map(([key]) => key.split('|')[0]));
+  const names = servers.filter(s => affected.has(s.id) && (active.has(s.id) || transfersOn(s.id, true))).map(s => s.code);
+  if (names.length) toast(tr('Чтобы применить новый маршрут, переподключитесь: {servers}', { servers: names.join(', ') }), 'info', null, 8000);
+}
+
+/** Check the entire deletion batch before disconnecting anything or removing credentials. */
+export function canDropServers(ids: ServerId[], list: Server[] = servers) {
+  if (!ids.length) return true;
+  const used = jumpDependents(list, ids);
+  if (!used.length) return true;
+  void ask('confirm', {
+    title: tr('Нельзя удалить промежуточный сервер'),
+    text: tr('Сначала измените маршрут для серверов: {servers}', { servers: used.map(s => s.code).join(', ') }),
+    info: true, ok: tr('Закрыть'),
+  });
+  return false;
 }
 
 export async function deleteServer(id: ServerId) {
   const s = srvBy(id);
-  if (!s) return;
+  if (!s || !canDropServers([id])) return;
   const n = transfersOn(id);
   const ok = n
     ? await confirmBox(tr('У {c} идут передачи: {n}', { c: s.code, n }), 'Сервер удалится из списка, а передачи отменятся. На самом сервере ничего не изменится.', 'Отменить передачи', true)
@@ -229,7 +273,10 @@ export async function deleteGroup(name: string) {
     : await choiceBox(tr('Удалить группу «{g}»?', { g: name }), tr('В ней {n}. Их можно перенести в «{g}» или удалить вместе с группой.', { n, g: into }) + tail, 'Перенести', tr('Удалить с серверами'), true);
   if (!r) return;
   if (r === 'ok') { for (const s of list) s.group = into; delete ui.closed[into]; } // the moved servers stay in sight
-  else for (const s of list) await dropServer(s.id);
+  else {
+    if (!canDropServers(list.map(s => s.id))) return;
+    for (const s of list) await dropServer(s.id);
+  }
   delete ui.closed[name];
   await saveServers();
   // A group made later under this name starts hidden again.
@@ -238,6 +285,8 @@ export async function deleteGroup(name: string) {
 }
 
 export function deleteFromCard(d: Card) {
+  // Keep the draft under the explanation when this server cannot be deleted.
+  if (!d.id || !canDropServers([d.id])) return;
   closeDlg(null);
-  if (d.id) deleteServer(d.id);
+  deleteServer(d.id);
 }

@@ -14,6 +14,7 @@ Kite is one window with three parts: the server list on the left, two file panes
 | Group | Group in the sidebar |
 | Description | What runs on the server, also searchable |
 | Address, Port | IP or domain, port 22 by default |
+| Connection | **Direct** by default, or **Via** another saved server (ProxyJump) |
 | Users | One or more logins; one is the default. Each user can have its own key: one from `~/.ssh` or any file. **Default** takes the default key below |
 | Default key | **Auto**: the OpenSSH agent, then `~/.ssh/id_ed25519`. **Key file**: a chosen file |
 | Advanced | Start folder (home by default), keepalive interval |
@@ -21,6 +22,12 @@ Kite is one window with three parts: the server list on the left, two file panes
 **Test** checks the address and key login before saving; a password is checked on save.
 
 While the list is empty, **Import** under **Add server** brings in a [servers.json](servers-json.md) from another machine.
+
+### Jump hosts (ProxyJump)
+
+Save `office` as **Direct**, choose **Via office** on `edge`, then **Via edge** on `db`. Hover over **Connection** on `db` to see the full route. Kite uses each jump's default user and credentials, then your selected user on `db`. Private keys stay local. Each jump must allow SSH TCP forwarding to the next address. The jump resolves the next host name, so private names work.
+
+**Test** follows the selected route. If a jump's key is unknown, connect to that jump in Kite to verify it first. If any step fails, Kite stops rather than trying a direct connection. A jump cannot point back to the destination or be removed while in use. Reconnect open sessions after changing the route. Transfers to a destination with a jump always pass through Kite, even with direct copying enabled.
 
 ### Logging in
 

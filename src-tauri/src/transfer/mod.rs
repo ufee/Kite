@@ -882,7 +882,8 @@ impl Transfers {
         // relay: its folders are 0700 until it sets their modes at its end.
         let relay_began = !resume.direct && (!resume.parts.is_empty() || resume.files > 0 || !resume.made.is_empty());
         let direct = !from.is_local()
-            && !to.is_local()
+            // An ssh client on the source cannot honour the destination's Kite route.
+            && to.conn().is_some_and(|c| c.session.route.is_empty())
             && item.from.src != item.to.src
             && !item.relay
             && !item.is_edit()

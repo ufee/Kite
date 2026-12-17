@@ -6,9 +6,12 @@ import { collator, copyText, MB } from '../util/format';
 import { ask, closeDlg, dlg, toast } from './overlay';
 import { groupOrder, newServerId, saveServers, servers, srvByCode } from './servers';
 import { ui } from './prefs';
-import { dropServer } from './serverCard';
+import { canDropServers, dropServer, warnRouteChange } from './serverCard';
+import { jumpRoute } from '../util/jumps';
+import { jumpWords } from '../backend/jumpWords';
 
-type Parsed = ImportServer;
+/** A stable id for each potential addition, even when the preview is re-sorted. */
+type Parsed = ImportServer & { id: ServerId };
 type Status = 'new' | 'changed' | 'same' | 'removed';
 
 /** Shown as an example in the import tab. It overlaps the demo list, so the diff has every kind of row. */
@@ -87,7 +90,7 @@ export async function parseImport(text: string, fileName: string) {
   const read = ++reads;
   try {
     const list = await backend.importRead(text);
-    if (read === reads) d.raw = list;
+    if (read === reads) d.raw = list.map(s => ({ ...s, id: newServerId() }));
   } catch (e) {
     if (read === reads) d.err = isBackendError(e) ? e.title : String(e);
   }
@@ -101,26 +104,41 @@ export const impDiff = computed(() => {
   // A new group without a name yet: no preview rather than one for the groups of the file.
   if (!d || !parsed || (d.data.target === NEW_GROUP && !intoOf(d.data))) return null;
   const into = intoOf(d.data);
-  const rows: { s: Parsed | Server; status: Status; text: string }[] = [], codes = new Set<string>();
-  for (const s of parsed) {
-    codes.add(s.code);
-    const cur = srvByCode(s.code);
-    if (!cur) { rows.push({ s, status: 'new', text: tr('новый') }); continue; }
+  const rows: { s: Server; status: Status; text: string }[] = [];
+  // Resolve codes against the whole batch and all existing groups, not the current row order.
+  const proposed = new Map(servers.map(s => [s.code, s]));
+  const ids = new Map(parsed.map(s => [s.code, proposed.get(s.code)?.id ?? s.id]));
+  for (const p of parsed) {
+    const cur = proposed.get(p.code);
+    // An unresolved name stays invalid until validation, never equivalent to direct access.
+    const jumpServerId = p.jumpServer === undefined ? cur?.jumpServerId ?? null
+      : p.jumpServer === null ? null : ids.get(p.jumpServer) ?? proposed.get(p.jumpServer)?.id ?? '';
+    const s: Server = {
+      ...(cur ?? { id: p.id, keyMode: 'auto', keyFile: '', authPass: false, startDir: '', keepalive: 30 }),
+      code: p.code, group: p.group, description: p.desc, host: p.host, port: p.port, users: p.users, defaultUser: p.defUser, jumpServerId,
+    };
+    proposed.set(s.code, s);
+    const via = p.jumpServer ? tr('через {c}', { c: p.jumpServer }) : tr('напрямую');
+    if (!cur) { rows.push({ s, status: 'new', text: tr('новый') + (p.jumpServer ? ` · ${via}` : '') }); continue; }
     const ch: string[] = [];
+    if ((cur.jumpServerId ?? null) !== jumpServerId) ch.push(via);
     if (cur.host !== s.host) ch.push(tr('адрес {a} → {b}', { a: cur.host, b: s.host }));
     if (cur.port !== s.port) ch.push(tr('порт {a} → {b}', { a: cur.port, b: s.port }));
-    if (cur.description !== s.desc) ch.push(tr('описание'));
+    if (cur.description !== s.description) ch.push(tr('описание'));
     if (cur.group !== s.group) ch.push(tr('группа'));
     const sig = (us: ServerUser[], def: string) => us.map(u => u.name + ':' + u.key).join() + '|' + def;
-    if (sig(cur.users, cur.defaultUser) !== sig(s.users, s.defUser)) ch.push(tr('пользователи'));
+    if (sig(cur.users, cur.defaultUser) !== sig(s.users, s.defaultUser)) ch.push(tr('пользователи'));
     rows.push({ s, status: ch.length ? 'changed' : 'same', text: ch.length ? ch.join(', ') : tr('без изменений') });
   }
-  const missing = servers.filter(s => !codes.has(s.code) && (!into || s.group === into));
-  if (d.data.removeMissing) for (const s of missing) rows.push({ s, status: 'removed', text: tr('будет удалён') });
+  const missing = servers.filter(s => !ids.has(s.code) && (!into || s.group === into));
+  if (d.data.removeMissing) for (const s of missing) {
+    proposed.delete(s.code);
+    rows.push({ s, status: 'removed', text: tr('будет удалён') });
+  }
   const order: Record<Status, number> = { new: 0, changed: 1, removed: 2, same: 3 };
   rows.sort((a, b) => order[a.status] - order[b.status] || collator.compare(a.s.code, b.s.code));
   const count = (st: Status) => rows.filter(r => r.status === st).length;
-  return { rows, nNew: count('new'), nChanged: count('changed'), nSame: count('same'), nRemoved: count('removed'), missing: missing.length };
+  return { rows, proposed: [...proposed.values()], nNew: count('new'), nChanged: count('changed'), nSame: count('same'), nRemoved: count('removed'), missing: missing.length };
 });
 export const statusColor = (st: Status) => ({ new: 'var(--ok)', changed: 'var(--warn)', removed: 'var(--bad)', same: 'var(--line2)' })[st];
 
@@ -136,56 +154,80 @@ export async function impPaste() {
   try { parseImport(await navigator.clipboard.readText(), tr('из буфера обмена')); } catch { toast('Нет доступа к буферу', 'bad'); }
 }
 
+/** Validate the final graph before touching cards, transfers or passwords. Shorten already
+ *  checked paths in the temporary index so a long chain takes linear time. */
+function routeProblem(list: Server[], all: Server[]): string {
+  const byId = new Map(all.map(s => [s.id, s]));
+  for (const s of list) {
+    if (byId.get(s.id)?.jumpServerId == null) continue;
+    const { hops, error } = jumpRoute(byId, s);
+    if (error) return jumpWords(error.problem, error.server);
+    for (const card of [s, ...hops]) byId.set(card.id, { ...card, jumpServerId: null });
+  }
+  return '';
+}
+
 export async function applyImport() {
   const diff = impDiff.value, d = dlg.value?.data;
   if (!diff || !d || (d.target === NEW_GROUP && !intoOf(d))) return;
-  for (const r of diff.rows) {
-    if (r.status === 'removed') { await dropServer((r.s as Server).id); continue; }
-    if (r.status === 'same') continue;
-    const s = r.s as Parsed;
+  const removed = diff.rows.filter(r => r.status === 'removed').map(r => r.s.id);
+  if (!canDropServers(removed, diff.proposed)) return;
+  const problem = routeProblem(diff.proposed, diff.proposed);
+  if (problem) { toast(problem, 'bad'); return; }
+  const changedRoutes: ServerId[] = [];
+  for (const { s, status } of diff.rows) {
+    if (status === 'removed') { await dropServer(s.id); continue; }
+    if (status === 'same') continue;
     if (!groupOrder.includes(s.group)) groupOrder.push(s.group);
-    if (r.status === 'new') {
-      servers.push({
-        id: newServerId(), code: s.code, group: s.group, description: s.desc, host: s.host, port: s.port, users: s.users,
-        defaultUser: s.defUser, keyMode: 'auto', keyFile: '', authPass: false, startDir: '', keepalive: 30,
-      });
+    if (status === 'new') {
+      servers.push(s);
     } else {
       const cur = srvByCode(s.code)!;
-      // A new address is checked on its own; the old one keeps its known_hosts record (shared with ssh).
+      if ((cur.jumpServerId ?? null) !== s.jumpServerId || cur.host !== s.host || cur.port !== s.port || cur.defaultUser !== s.defaultUser) changedRoutes.push(cur.id);
       // The keychain holds the password of the default user only.
-      if (cur.authPass && cur.defaultUser !== s.defUser) await backend.secretDelete(cur.id, cur.defaultUser).catch(() => undefined);
-      Object.assign(cur, { group: s.group, description: s.desc, host: s.host, port: s.port, users: s.users, defaultUser: s.defUser });
+      if (cur.authPass && cur.defaultUser !== s.defaultUser) await backend.secretDelete(cur.id, cur.defaultUser).catch(() => undefined);
+      Object.assign(cur, s);
     }
   }
   await saveServers();
   closeDlg(true);
   const parts = [diff.nNew && tr('{n} новых', { n: diff.nNew }), diff.nChanged && tr('{n} изменено', { n: diff.nChanged }), diff.nRemoved && tr('{n} удалено', { n: diff.nRemoved })].filter(Boolean);
   toast(tr('Импорт: {x}', { x: parts.join(', ') || tr('без изменений') }), 'ok');
+  warnRouteChange(changedRoutes);
 }
 
 /** servers.json for the given servers, in the sidebar's group order. No passwords; key paths stay out (import takes names only). */
 function serversJson(list: Server[], users = true) {
+  const problem = routeProblem(list, servers);
+  if (problem) return { json: '', problem };
+  // Even a single-card export can refer to a server outside the selection by its portable code.
+  const codes = new Map(servers.map(s => [s.id, s.code]));
   // By code, not by the sidebar's sort: the same list gives the same file. The manual order is the list's own, so it stays.
   const order = (l: Server[]) => (ui.sideSort === 'manual' ? l : l.sort((a, b) => collator.compare(a.code, b.code)));
   const groups = allGroups.value.map(g => g.name).filter(n => list.some(s => s.group === n)).map(name => ({
     name,
     servers: order(list.filter(s => s.group === name)).map(s => ({
       code: s.code, description: s.description, host: s.host, port: s.port,
+      ...(s.jumpServerId == null ? {} : { jumpServer: codes.get(s.jumpServerId)! }),
       ...(users ? { users: s.users.map(u => ({ name: u.name, ...(u.name === s.defaultUser ? { default: true } : {}), ...(u.key !== 'auto' && !/[\\/:]/.test(u.key) ? { key: u.key } : {}) })) } : {}),
     })),
   }));
-  return JSON.stringify({ version: 1, groups }, null, 2);
+  return { json: JSON.stringify({ version: 1, groups }, null, 2), problem: '' };
 }
-export const exportJson = computed(() => {
+const exportData = computed(() => {
   const d = dlg.value;
-  return d?.kind === 'import' ? serversJson(servers.filter(s => d.data.exportGroups[s.group]), d.data.exportUsers) : '';
+  return d?.kind === 'import' ? serversJson(servers.filter(s => d.data.exportGroups[s.group]), d.data.exportUsers) : { json: '', problem: '' };
 });
+export const exportJson = computed(() => exportData.value.json);
+export const exportProblem = computed(() => exportData.value.problem);
 
 /** Copies a server, a group or the whole list as servers.json. */
 export async function copyJson(what: { id: ServerId } | { group: string } | null) {
   const list = !what ? servers : 'id' in what ? servers.filter(s => s.id === what.id) : servers.filter(s => s.group === what.group);
   if (!list.length) return;
-  await copyText(serversJson(list));
+  const { json, problem } = serversJson(list);
+  if (problem) { toast(problem, 'bad'); return; }
+  await copyText(json);
   toast(tr('JSON скопирован: {n}', { n: trn(list.length, 'сервер|сервера|серверов') }), 'ok');
 }
 /** The clipboard text when it looks like servers.json (an object with groups), else ''. The core checks the rest. */

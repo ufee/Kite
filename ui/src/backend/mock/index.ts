@@ -17,6 +17,8 @@ import { DEMO_AGENT_KEYS, DEMO_GROUPS, DEMO_KEYS, DEMO_SERVERS, LOCAL_HOME_WIN, 
 import { fail, fingerprint, hash, MockFs } from './fs';
 import { MockShell } from './shell';
 import { type ImportFail, importWords, parseServers } from '../importCheck';
+import { jumpWords } from '../jumpWords';
+import { jumpRoute } from '../../util/jumps';
 
 type Listener = (...args: never[]) => void;
 
@@ -44,7 +46,7 @@ const actualFp = (host: string, port: number) => fingerprint(hostKey(host, port)
 const copyServer = (s: Server): Server => ({
   id: s.id, code: s.code, group: s.group, description: s.description, host: s.host, port: s.port,
   users: s.users.map(u => ({ ...u })), defaultUser: s.defaultUser, keyMode: s.keyMode, keyFile: s.keyFile,
-  authPass: s.authPass, startDir: s.startDir, keepalive: s.keepalive,
+  authPass: s.authPass, startDir: s.startDir, keepalive: s.keepalive, jumpServerId: s.jumpServerId ?? null,
 });
 
 export class MockBackend implements Backend {
@@ -61,6 +63,8 @@ export class MockBackend implements Backend {
   private aiPolicy: AiPolicy = { enabled: false, confirm: true, groups: {} };
   private sessions = new Map<string, SessionState>();
   private pending = new Map<string, Promise<void>>();
+  /** A live or pending session belongs to the route it was opened with. */
+  private routes = new Map<string, string>();
   private secrets = new Map<string, string>();
   private hostReqs = new Map<number, (trust: boolean) => void>();
   private reqId = 0;
@@ -128,8 +132,9 @@ export class MockBackend implements Backend {
     return { servers: [...this.servers.values()].map(copyServer), groups: [...this.groups] };
   }
   async serversSave(cfg: ServerConfig) {
-    this.useServers(cfg);
-    await this.store.serversSave({ servers: [...this.servers.values()].map(copyServer), groups: [...this.groups] });
+    const saved = { servers: cfg.servers.map(copyServer), groups: [...cfg.groups] };
+    await this.store.serversSave(saved);
+    this.useServers(saved);
   }
   protected useServers(cfg: ServerConfig) {
     this.servers = new Map(cfg.servers.map(s => [s.id, copyServer(s)]));
@@ -221,17 +226,51 @@ export class MockBackend implements Backend {
   /** The demo keys have no passphrase: the mock never asks. */
   async passphraseRespond(_reqId: number, _phrase: string | null, _addToAgent: boolean) { /* nothing pending */ }
 
-  sshConnect(server: Server, user: string): Promise<void> {
-    const k = skey(server.id, user);
+  private route(target: Server | ServerDraft) {
+    const { hops, error } = jumpRoute(this.servers, target);
+    if (error) throw fail('JUMP_ROUTE', jumpWords(error.problem, error.server));
+    const key = JSON.stringify([...hops.map(s => [s.id, s.host, s.port, s.defaultUser]), [target.host, target.port]]);
+    return { hops, key };
+  }
+
+  /** A jump is an SSH hop, not a second file pane or an SFTP session. */
+  private async via(hops: Server[], probe = false) {
+    for (const s of hops) {
+      const user = s.defaultUser;
+      if (this.isOffline(s.host)) throw fail('JUMP', `${s.code}: ${tr('Сервер не отвечает')}`);
+      if (probe) {
+        if (this.strict && this.known.get(hostKey(s.host, s.port)) !== actualFp(s.host, s.port)) {
+          throw fail('JUMP_ROUTE', jumpWords('unverified', s.code));
+        }
+      } else if (!(await this.askHostKey(s.id, s.code, s.host, s.port))) {
+        throw fail('JUMP', `${s.code}: ${tr('Ключ хоста не подтверждён')}`);
+      }
+      if (s.authPass) {
+        const pass = this.secrets.get(skey(s.id, user));
+        if (!pass || pass === 'wrong') throw fail('JUMP', `${s.code}: ${pass ? tr('Неверный пароль') : tr('Нет пароля для {u}', { u: user })}`);
+      } else if (this.demo.has(s.id) && !this.demo.get(s.id)!.users.some(u => u.name === user)) {
+        throw fail('JUMP', `${s.code}: ${tr('Сервер не принял ключ')}`);
+      }
+      this.add(s.id, 'SSH', tr('Промежуточный сервер: {server}', { server: s.code }), user);
+    }
+  }
+
+  async sshConnect(server: Server, user: string): Promise<void> {
+    const s = this.servers.get(server.id) ?? server, k = skey(s.id, user);
+    const { hops, key } = this.route(s);
     const running = this.pending.get(k);
+    if ((running || this.sessions.get(k) === 'live') && this.routes.get(k) !== key) {
+      throw fail('ROUTE_CHANGED', tr('Маршрут изменился. Переподключитесь к серверу'));
+    }
     if (running) return running;
-    const p = this.connect(server, user).finally(() => this.pending.delete(k));
+    this.routes.set(k, key);
+    const p = this.connect(s, user, hops).finally(() => this.pending.delete(k));
     this.pending.set(k, p);
     return p;
   }
 
-  private async connect(server: Server, user: string) {
-    const s = this.servers.get(server.id) ?? server, code = s.code, addr = `${s.host}:${s.port}`;
+  private async connect(s: Server, user: string, hops: Server[]) {
+    const code = s.code, addr = `${s.host}:${s.port}`;
     if (this.sessions.get(skey(s.id, user)) === 'live') {
       const row = this.add(s.id, 'SSH', tr('Проверка соединения · {u}', { u: user }), '', 'run');
       await sleep(120);
@@ -239,10 +278,12 @@ export class MockBackend implements Backend {
       return;
     }
     this.setState(s.id, user, 'wait');
+    try { await this.via(hops); } catch (e) { this.setState(s.id, user, 'bad'); throw e; }
     await this.slot();
     let row: LogRow;
     try {
-      row = this.add(s.id, 'TCP', tr('Подключение к {addr}', { addr }), '', 'run');
+      const jump = hops.at(-1);
+      row = this.add(s.id, 'TCP', jump ? tr('Через {via} → {addr}', { via: jump.code, addr }) : tr('Подключение к {addr}', { addr }), '', 'run');
       await sleep(140 + Math.random() * 120);
       if (this.isOffline(s.host)) {
         await sleep(2000);
@@ -291,6 +332,12 @@ export class MockBackend implements Backend {
       }
       this.add(s.id, 'AUTH', tr('Вход выполнен'));
       await sleep(30 + Math.random() * 40);
+      // A route may have changed while a host key prompt was open.
+      const current = this.servers.get(s.id), k = skey(s.id, user);
+      if (!current || this.sessions.get(k) !== 'wait') throw fail('DISCONNECTED', tr('Соединение потеряно'));
+      try {
+        if (this.routes.get(k) !== this.route(current).key) throw fail('ROUTE_CHANGED', tr('Маршрут изменился. Переподключитесь к серверу'));
+      } catch (e) { this.setState(s.id, user, 'bad'); throw e; }
       this.add(s.id, 'SFTP', tr('Подсистема запущена, протокол v3'));
       this.fs.ensureHome(s.id, user);
       this.setState(s.id, user, 'live');
@@ -304,6 +351,7 @@ export class MockBackend implements Backend {
       const [id, u] = k.split('|');
       if (id !== server || (user !== undefined && u !== user)) continue;
       this.setState(id, u, null);
+      this.routes.delete(k);
       this.add(id, 'SSH', tr('Соединение закрыто · {u}', { u }));
       for (const [pid, pty] of this.ptys) if (pty.session === k) { this.ptys.delete(pid); pty.onExit('disconnected'); }
     }
@@ -312,6 +360,8 @@ export class MockBackend implements Backend {
   async sshTest(d: ServerDraft): Promise<TestResult> {
     await sleep(700 + Math.random() * 400);
     if (!d.host) return { ok: false, text: tr('Не указан адрес') };
+    try { await this.via(this.route(d).hops, true); }
+    catch (e) { return { ok: false, text: isBackendError(e) ? e.title : String(e) }; }
     if (this.isOffline(d.host)) { await sleep(1200); return { ok: false, text: tr('Нет ответа от {addr}', { addr: `${d.host}:${d.port}` }) }; }
     if (d.password === 'wrong') return { ok: false, text: tr('Неверный пароль') };
     const was = d.id ? this.servers.get(d.id) : null;
@@ -320,6 +370,7 @@ export class MockBackend implements Backend {
   }
 
   async sshFirstLogin(d: ServerDraft, installKey: boolean) {
+    await this.via(this.route(d).hops);
     if (!(await this.askHostKey(d.id ?? '', d.code, d.host, d.port))) throw fail('HOSTKEY_REJECTED', tr('Подключение отменено'), tr('Ключ хоста не подтверждён.'));
     await sleep(700);
     if (this.isOffline(d.host)) throw fail('TIMEOUT', tr('Нет ответа от {addr}', { addr: `${d.host}:${d.port}` }));
@@ -490,7 +541,7 @@ export class MockBackend implements Backend {
       this.jobs.push({
         id: ++this.jobId, batch, name: e.name, tname, dir: e.dir, size, done: 0, speed: 0,
         from: { ...from }, to: { ...to }, move, state: 'wait', err: '', entry: { ...e }, row: null, connecting: false, countTicks: 0,
-        direct: this.direct && from.src !== 'ext' && !isLocal(from.src) && !isLocal(to.src) && from.src !== to.src,
+        direct: this.direct && from.src !== 'ext' && !isLocal(from.src) && !isLocal(to.src) && from.src !== to.src && this.servers.get(to.src)?.jumpServerId == null,
       });
     }
     if (!this.jobs.some(j => j.batch === batch)) return 0;
@@ -512,10 +563,16 @@ export class MockBackend implements Backend {
   private ensureLive(j: Job): boolean {
     for (const end of [j.from, j.to]) {
       if (end.src === 'ext' || isLocal(end.src)) continue;
-      const st = this.sessions.get(skey(end.src, end.user));
-      if (st === 'live') continue;
-      const s = this.servers.get(end.src);
+      const k = skey(end.src, end.user), s = this.servers.get(end.src);
       if (!s) { this.failJob(j, tr('Сервер удалён из списка')); return false; }
+      if (end === j.to && s.jumpServerId != null) j.direct = false;
+      if (this.sessions.get(k) === 'live') {
+        try {
+          if (this.routes.get(k) === this.route(s).key) continue;
+          this.failJob(j, tr('Маршрут изменился. Переподключитесь к серверу'));
+        } catch (e) { this.failJob(j, isBackendError(e) ? e.title : String(e)); }
+        return false;
+      }
       j.connecting = true;
       this.sshConnect(s, end.user).then(() => { j.connecting = false; }, (e: BackendError) => { j.connecting = false; this.failJob(j, e.title); });
       return false;
@@ -786,6 +843,7 @@ export class MockBackend implements Backend {
     const web = DEMO_SERVERS[0], db = DEMO_SERVERS[4];
     for (const s of [web, db]) {
       this.sessions.set(skey(s.id, 'root'), 'live');
+      this.routes.set(skey(s.id, 'root'), this.route(s).key);
       this.add(s.id, 'SSH', 'Сервер OpenSSH_9.2p1, протокол 2.0');
       this.add(s.id, 'AUTH', 'publickey · ed25519 · ' + tr('вход выполнен'));
       this.add(s.id, 'SFTP', tr('Подсистема запущена, протокол v3'));

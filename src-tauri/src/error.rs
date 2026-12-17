@@ -9,6 +9,10 @@ pub enum Error {
     Timeout { addr: String },
     /// The network said no: refused, unreachable, unknown host name, reset.
     Net { addr: String, reason: String },
+    /// A failure on a jump must not be mistaken for a bad password on the destination.
+    Jump { server: String, cause: Box<Error> },
+    JumpRoute { server: String, problem: &'static str },
+    RouteChanged,
     /// The server closed the connection before the login: a ban after failed logins
     /// (PerSourcePenalties, fail2ban), MaxStartups, a wrong port that speaks something else.
     Dropped { addr: String },
@@ -86,6 +90,13 @@ pub enum Error {
 pub type Result<T> = std::result::Result<T, Error>;
 
 impl Error {
+    pub fn root(&self) -> &Self {
+        match self {
+            Self::Jump { cause, .. } => cause.root(),
+            _ => self,
+        }
+    }
+
     pub fn ssh(e: impl std::fmt::Display) -> Self {
         Self::Ssh { reason: e.to_string() }
     }
@@ -127,6 +138,9 @@ impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Timeout { .. } => f.write_str("timeout"),
+            Self::Jump { server, cause } => write!(f, "{server}: {cause}"),
+            Self::JumpRoute { server, problem } => write!(f, "{server}: jump host {problem}"),
+            Self::RouteChanged => f.write_str("the SSH route changed; reconnect in Kite"),
             // Notes become UI message ids, so these read as the log's own words.
             Self::AuthKey { .. } => f.write_str("ключ не принят"),
             Self::AuthPass => f.write_str("пароль не принят"),
