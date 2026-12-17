@@ -28,6 +28,7 @@ The feature is **off by default**. Kite must be running: `kite-cli` talks to it 
 | No questions | yes | run without asking |
 
 - An allowance for 30 minutes belongs to the server and user, for any agent, until Kite closes: Kite cannot tell agents apart for real, so it does not pretend to.
+- In **Ask, 30 minutes allowed** mode, Kite asks again for the next command if the address, port or jump chain changes.
 - A renamed group keeps its mode; a deleted one forgets it.
 - Agent commands need **Check host keys** on (Settings → Connections). With it off they are refused.
 - The settings live in `agent.json` in the [data folder](settings.md#where-data-is-kept), apart from the UI's own settings.

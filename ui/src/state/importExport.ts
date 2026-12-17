@@ -208,7 +208,8 @@ function serversJson(list: Server[], users = true) {
     name,
     servers: order(list.filter(s => s.group === name)).map(s => ({
       code: s.code, description: s.description, host: s.host, port: s.port,
-      ...(s.jumpServerId == null ? {} : { jumpServer: codes.get(s.jumpServerId)! }),
+      // Omission preserves a route on import. An export must restore Direct, too.
+      jumpServer: s.jumpServerId == null ? null : codes.get(s.jumpServerId)!,
       ...(users ? { users: s.users.map(u => ({ name: u.name, ...(u.name === s.defaultUser ? { default: true } : {}), ...(u.key !== 'auto' && !/[\\/:]/.test(u.key) ? { key: u.key } : {}) })) } : {}),
     })),
   }));

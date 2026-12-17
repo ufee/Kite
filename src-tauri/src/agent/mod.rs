@@ -178,7 +178,19 @@ struct Open {
 
 struct Grant {
     until: Instant,
+    host: String,
+    port: u16,
     route: Vec<Hop>,
+}
+
+impl Grant {
+    fn new(server: &Server, route: &[Hop]) -> Self {
+        Self { until: Instant::now() + GRANT, host: server.host.trim().to_owned(), port: server.port, route: route.to_vec() }
+    }
+
+    fn allows(&self, server: &Server, route: &[Hop]) -> bool {
+        self.until > Instant::now() && self.host == server.host.trim() && self.port == server.port && self.route == route
+    }
 }
 
 pub struct Agent {
@@ -427,11 +439,11 @@ impl Agent {
         Ok((server, mode, path))
     }
 
-    fn granted(&self, server: &str, user: &str, route: &[Hop]) -> bool {
+    fn granted(&self, server: &Server, user: &str, route: &[Hop]) -> bool {
         let mut g = lock(&self.grants);
-        let key = (server.to_owned(), user.to_owned());
+        let key = (server.id.clone(), user.to_owned());
         match g.get(&key) {
-            Some(grant) if grant.until > Instant::now() && grant.route == route => true,
+            Some(grant) if grant.allows(server, route) => true,
             Some(_) => {
                 g.remove(&key);
                 false
@@ -612,6 +624,20 @@ fn code_name(c: ErrorCode) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn grant_requires_the_approved_destination_and_route() {
+        let mut db = Server { host: "db.internal".into(), port: 22, ..Default::default() };
+        let route = [Hop::from(&Server { id: "edge".into(), ..Default::default() })];
+        let grant = Grant::new(&db, &route);
+        assert!(grant.allows(&db, &route));
+        assert!(!grant.allows(&db, &[]));
+        db.port = 2222;
+        assert!(!grant.allows(&db, &route));
+        db.port = 22;
+        db.host = "other.internal".into();
+        assert!(!grant.allows(&db, &route));
+    }
 
     #[test]
     fn policy_hides_unknown_groups_and_everything_when_off() {

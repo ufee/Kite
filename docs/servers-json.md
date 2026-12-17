@@ -50,7 +50,7 @@ Without the dialog: **Copy JSON** on a server, a group or in the sort menu puts 
 
 ## Export
 
-Choose the groups and whether to include **Users and key names**, then **Save** to a file or **Copy** the JSON. The result has the same format and imports back as is.
+Choose the groups and whether to include **Users and key names**, then **Save** to a file or **Copy** the JSON. Kite exports direct connections as `"jumpServer": null` so importing them clears any previous jump host.
 
 ## Building it with an AI agent
 

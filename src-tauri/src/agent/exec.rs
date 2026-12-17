@@ -115,7 +115,7 @@ impl Agent {
 
         let decision = match mode {
             Mode::Trusted => "auto",
-            Mode::Ask30 if self.granted(&server.id, &user, &route) => "granted",
+            Mode::Ask30 if self.granted(&server, &user, &route) => "granted",
             _ => {
                 conn.send(Event::Pending);
                 let view = AskView {
@@ -134,7 +134,7 @@ impl Agent {
                 match self.ask(view, &mut cancel).await {
                     Ok(Answer::Run) => "run",
                     Ok(Answer::Allow30) if mode == Mode::Ask30 => {
-                        let grant = super::Grant { until: Instant::now() + super::GRANT, route: route.clone() };
+                        let grant = super::Grant::new(&server, &route);
                         lock(&self.grants).insert((server.id.clone(), user.clone()), grant);
                         "allow30"
                     }
