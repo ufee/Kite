@@ -278,6 +278,15 @@ svg { flex: none; display: block; }
 .row.ghost { opacity: .5; }
 .fname { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .fname > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* Crossfade in the icon's slot. A fast SFTP response cancels both transitions before they start. */
+.fname[aria-busy] { position: relative; }
+.fname[aria-busy] > .ic:first-child, .fname[aria-busy]::before { transition: opacity .15s ease-out; }
+.fname[aria-busy]::before {
+  content: ''; position: absolute; left: 1px; box-sizing: border-box; width: 14px; height: 14px; border-radius: 50%; pointer-events: none;
+  border: 2px solid color-mix(in srgb, var(--ac) 20%, transparent); border-top-color: var(--ac); opacity: 0;
+}
+.fname[aria-busy="true"] > .ic:first-child { opacity: 0; transition-delay: .1s; }
+.fname[aria-busy="true"]::before { opacity: 1; transition-delay: .1s; animation: spin .8s linear .1s infinite; }
 .fdir { color: var(--dir); }
 .fdir path { fill: var(--dir-fill); }
 .ffile { color: var(--tx3); }
@@ -302,7 +311,7 @@ svg { flex: none; display: block; }
 /* A collapsed console must take no space: its background would show through the transparent border. */
 .tpanel[aria-hidden="true"] { border-top-width: 0; }
 .app.drag-term .tpanel, .app.noanim .tpanel, .app.noanim .side { transition: none; }
-.term-empty { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; color: var(--tx3); font-family: var(--sans); }
+.term-empty { position: absolute; inset: 0; margin: auto; width: max-content; height: max-content; display: flex; flex-direction: column; align-items: center; gap: 10px; color: var(--tx3); font-family: var(--sans); }
 .handle-h { position: absolute; left: 0; right: 0; top: -3px; height: 6px; cursor: row-resize; z-index: 6; }
 .handle-h::after { content: ''; position: absolute; left: 0; right: 0; top: 2px; height: 2px; background: var(--ac); opacity: 0; transition: opacity .15s ease-out; }
 .handle-h:hover::after, .app.drag-term .handle-h::after { opacity: 1; }

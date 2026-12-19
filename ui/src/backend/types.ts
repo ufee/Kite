@@ -270,8 +270,8 @@ export interface Backend {
   hostkeyRespond(reqId: number, trust: boolean): void;
   /** `phrase` null cancels. Rejects with PASSPHRASE when the phrase does not open the key. */
   passphraseRespond(reqId: number, phrase: string | null, addToAgent: boolean): Promise<void>;
-  /** Logs in with a password before the server is saved; with `installKey` adds our key and checks key login. */
-  sshFirstLogin(draft: ServerDraft, installKey: boolean): Promise<void>;
+  /** Logs in with a password, installs the selected key and verifies key login. */
+  sshInstallKey(draft: ServerDraft): Promise<void>;
   /** Host key state for the card: fingerprint if trusted, null otherwise. */
   hostkeyKnown(host: string, port: number): Promise<string | null>;
   hostkeyForget(host: string, port: number): Promise<void>;

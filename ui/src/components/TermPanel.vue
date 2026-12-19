@@ -60,10 +60,10 @@ const tabTip = (t: (typeof terms)[number]) => (isLocal(t.src) ? `${termTitle(t)}
     </div>
     <div class="term">
       <div ref="host" class="xterm-box" :hidden="!curTerm"></div>
-      <div v-if="!curTerm" class="term-empty">
-        <div>{{ tr('Терминалов нет') }}</div>
-        <button class="btn sec" @click="newTermHere">{{ tr('Открыть терминал') }}</button>
-      </div>
+    </div>
+    <div v-if="!curTerm" class="term-empty">
+      <div>{{ tr('Терминалов нет') }}</div>
+      <button class="btn sec" @click="newTermHere">{{ tr('Открыть терминал') }}</button>
     </div>
   </div>
 </template>

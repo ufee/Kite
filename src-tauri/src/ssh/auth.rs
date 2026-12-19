@@ -42,6 +42,8 @@ pub enum KeySource {
     /// Agent, then `~/.ssh/id_ed25519`.
     Auto,
     File(PathBuf),
+    /// Pin the control login to the file we read before writing authorized_keys.
+    InstalledFile(Arc<KeyFile>),
     /// One key the agent holds (the control login after installing it).
     AgentKey(PublicKey),
 }
@@ -292,7 +294,7 @@ async fn keys_login(ssh: &Ssh, h: &mut Handle<Client>, who: &Who<'_>, src: &KeyS
     let in_agent = listed(&mut agent).await;
     let fail = || Error::AuthKey { user: who.user.into(), server: who.code.into() };
 
-    match src {
+    let path = match src {
         KeySource::Auto => {
             if let Some(ag) = agent.as_mut() {
                 for key in in_agent.iter().cloned() {
@@ -306,16 +308,12 @@ async fn keys_login(ssh: &Ssh, h: &mut Handle<Client>, who: &Who<'_>, src: &KeyS
                 ssh.log.ok(who.code, "KEY", "Агент OpenSSH не запущен");
             }
             let path = keys::ssh_dir().join("id_ed25519");
-            if path.is_file() && file_login(ssh, h, who, &mut a, &mut agent, &in_agent, &path).await? {
-                return Ok(());
-            }
-            Err(fail())
+            if !path.is_file() { return Err(fail()); }
+            path
         }
-        KeySource::File(path) => {
-            if file_login(ssh, h, who, &mut a, &mut agent, &in_agent, path).await? {
-                return Ok(());
-            }
-            Err(fail())
+        KeySource::File(path) => path.clone(),
+        KeySource::InstalledFile(kf) => {
+            return file_login(ssh, h, who, &mut a, &mut agent, &in_agent, kf).await?.then_some(()).ok_or_else(fail);
         }
         KeySource::AgentKey(key) => {
             if let Some(ag) = agent.as_mut()
@@ -323,9 +321,13 @@ async fn keys_login(ssh: &Ssh, h: &mut Handle<Client>, who: &Who<'_>, src: &KeyS
             {
                 return Ok(());
             }
-            Err(fail())
+            return Err(fail());
         }
-    }
+    };
+    let kf = KeyFile::load(&path).inspect_err(|e| {
+        ssh.log.err(who.code, "KEY", msg!("Ключ {k} не прочитан", k = path.display()), e.to_string());
+    })?;
+    file_login(ssh, h, who, &mut a, &mut agent, &in_agent, &kf).await?.then_some(()).ok_or_else(fail)
 }
 
 /// One key file: through the agent if it holds the key, as is if not encrypted, else unlocked.
@@ -336,20 +338,13 @@ async fn file_login(
     a: &mut Attempt,
     agent: &mut Option<Agent>,
     in_agent: &[PublicKey],
-    path: &std::path::Path,
+    kf: &KeyFile,
 ) -> Result<bool> {
-    let kf = match KeyFile::load(path) {
-        Ok(kf) => kf,
-        Err(e) => {
-            ssh.log.err(who.code, "KEY", msg!("Ключ {k} не прочитан", k = path.display()), e.to_string());
-            return Err(e);
-        }
-    };
     let name = kf.name();
     if kf.public.clone().or_else(|| ssh.unlocked.public_of(&kf.path)).is_some_and(|p| a.seen(&p)) {
         return Ok(false);
     }
-    let ready = match ready(ssh, &kf, in_agent) {
+    let ready = match ready(&ssh.unlocked, kf, in_agent) {
         Some(r) => r,
         None => {
             // One dialog per key file. A connection that waited here usually finds the key open:
@@ -362,14 +357,14 @@ async fn file_login(
                 *agent = keys::agent().await;
             }
             let now_in_agent = listed(agent).await;
-            let r = match ready(ssh, &kf, &now_in_agent) {
+            let r = match ready(&ssh.unlocked, kf, &now_in_agent) {
                 Some(r) => r,
                 // The user cancelled the dialog this connection waited for: no second one.
                 None if gate.cancels.load(Ordering::Acquire) != cancels => {
                     ssh.log.err(who.code, "KEY", msg!("Ключ {k} не открыт", k = name), "отменено");
                     return Err(Error::Cancelled);
                 }
-                None => Ready::Key(unlock(ssh, who, &kf, agent, &gate).await?),
+                None => Ready::Key(unlock(ssh, who, kf, agent, &gate).await?),
             };
             drop(turn);
             who.resume(ssh).await;
@@ -391,12 +386,12 @@ enum Ready {
 }
 
 /// The key without asking anyone: through the agent, unlocked earlier in this run, or not encrypted.
-fn ready(ssh: &Ssh, kf: &KeyFile, in_agent: &[PublicKey]) -> Option<Ready> {
-    if let Some(public) = kf.public.clone().or_else(|| ssh.unlocked.public_of(&kf.path)) {
+fn ready(unlocked: &keys::Unlocked, kf: &KeyFile, in_agent: &[PublicKey]) -> Option<Ready> {
+    if let Some(public) = kf.public.clone().or_else(|| unlocked.public_of(&kf.path)) {
         if in_agent.iter().any(|k| k.key_data() == public.key_data()) {
             return Some(Ready::Agent(public));
         }
-        if let Some(key) = ssh.unlocked.find(&public) {
+        if let Some(key) = unlocked.find(&public) {
             return Some(Ready::Key(key));
         }
     }
@@ -460,17 +455,17 @@ async fn unlock(ssh: &Ssh, who: &Who<'_>, kf: &KeyFile, agent: &mut Option<Agent
 
 /* ---------- Public key to install ---------- */
 
-/// The `.pub` next to the key in use, else the first ed25519 in the agent.
+/// Only Auto may select an unrelated agent identity. Keep the same file for the control login.
 pub async fn public_to_install(src: &KeySource) -> Result<(PublicKey, KeySource)> {
     let file = match src {
-        KeySource::File(p) => Some(p.clone()),
-        KeySource::Auto => Some(keys::ssh_dir().join("id_ed25519")),
+        KeySource::File(path) => Some(Arc::new(KeyFile::for_install(path)?)),
+        KeySource::Auto => KeyFile::for_install(&keys::ssh_dir().join("id_ed25519")).ok().map(Arc::new),
+        KeySource::InstalledFile(kf) => Some(kf.clone()),
         KeySource::AgentKey(k) => return Ok((k.clone(), src.clone())),
     };
-    if let Some(path) = file
-        && let Ok(key) = russh::keys::load_public_key(keys::pub_path(&path))
-    {
-        return Ok((key, KeySource::File(path)));
+    if let Some(kf) = file {
+        let public = kf.public.clone().ok_or(Error::NoPubkey)?;
+        return Ok((public, KeySource::InstalledFile(kf)));
     }
     if let Some(mut ag) = keys::agent().await
         && let Some(key) = keys::agent_keys(&mut ag).await.unwrap_or_default().into_iter().find(|k| k.algorithm() == russh::keys::Algorithm::Ed25519)
@@ -478,4 +473,41 @@ pub async fn public_to_install(src: &KeySource) -> Result<(PublicKey, KeySource)
         return Ok((key.clone(), KeySource::AgentKey(key)));
     }
     Err(Error::NoPubkey)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use russh::keys::ssh_key::{Cipher, Kdf, LineEnding, private::Ed25519Keypair};
+
+    #[tokio::test]
+    async fn installation_uses_the_selected_openssh_file_not_its_sidecar() {
+        let dir = std::env::temp_dir().join(format!("kite-install-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("selected");
+        let src = KeySource::File(path.clone());
+        let selected = PrivateKey::from(Ed25519Keypair::from_seed(&[1; 32]));
+        let other = PrivateKey::from(Ed25519Keypair::from_seed(&[2; 32]));
+        let kdf = Kdf::Bcrypt { salt: vec![3; 16], rounds: 1 };
+        let encrypted = selected.encrypt_with(Cipher::Aes256Ctr, kdf, 42, b"test").unwrap();
+        std::fs::write(&path, encrypted.to_openssh(LineEnding::LF).unwrap().as_bytes()).unwrap();
+        let sidecar = keys::pub_path(&path);
+        std::fs::write(&sidecar, other.public_key().to_openssh().unwrap()).unwrap();
+        let stale = public_to_install(&src).await.unwrap().0;
+        std::fs::remove_file(&sidecar).unwrap();
+        assert_eq!(stale.key_data(), selected.public_key().key_data());
+        let (installed, check) = public_to_install(&src).await.unwrap();
+        assert_eq!(installed.key_data(), selected.public_key().key_data());
+        std::fs::write(&path, "not a private key").unwrap();
+        let invalid = public_to_install(&src).await;
+        std::fs::remove_dir_all(dir).unwrap();
+        let KeySource::InstalledFile(kf) = check else { panic!("expected a pinned file") };
+        assert_eq!(kf.path, path);
+        assert_eq!(kf.public.as_ref().unwrap().key_data(), installed.key_data());
+        let unlocked = keys::Unlocked::default();
+        assert!(ready(&unlocked, &kf, std::slice::from_ref(other.public_key())).is_none());
+        let agent = [other.public_key().clone(), installed.clone()];
+        assert!(matches!(ready(&unlocked, &kf, &agent), Some(Ready::Agent(k)) if k.key_data() == installed.key_data()));
+        assert!(matches!(invalid, Err(Error::KeyFile { .. })));
+    }
 }

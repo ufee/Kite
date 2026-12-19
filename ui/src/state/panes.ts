@@ -30,6 +30,7 @@ export interface Pane {
   sort: { key: 'name' | 'size' | 'date'; dir: number };
   token: number;
   nav: number;
+  opening: string | null;
 }
 interface Saved { path: string; sel: string[]; cur: string | null; anchor: string | null; back: string[]; sort: Pane['sort']; scroll: number }
 /** What one pane remembers: the last user per source and the last state per source + user. */
@@ -38,7 +39,7 @@ export interface PaneMem { last: Record<string, string>; states: Record<string, 
 const newPane = (src: Src, user: string, path: string): Pane => ({
   src, user, path, input: path, list: markRaw([]), sel: [], cur: null, anchor: null, back: [],
   state: 'loading', msg: { title: tr('Загрузка…') }, edit: null, pathErr: '', dropping: false, dropRow: null, spin: false,
-  sort: { key: 'name', dir: 1 }, token: 0, nav: 0,
+  sort: { key: 'name', dir: 1 }, token: 0, nav: 0, opening: null,
 });
 export const panes = reactive<Pane[]>([newPane('local', '', ''), newPane('local', '', '')]);
 const mem: PaneMem[] = [{ last: {}, states: {} }, { last: {}, states: {} }];
@@ -168,7 +169,7 @@ function paneRestore(i: number, saved: Saved | null) {
 export async function setSource(i: number, src: Src, user?: string, path?: string) {
   const p = panes[i];
   paneSave(i);
-  Object.assign(p, { edit: null, sel: [], cur: null, anchor: null, pathErr: '', back: [] });
+  Object.assign(p, { edit: null, sel: [], cur: null, anchor: null, pathErr: '', back: [], opening: null });
   const token = ++p.token;
   if (isLocal(src)) {
     Object.assign(p, { src, user: '', state: 'ok', msg: null });
@@ -202,10 +203,11 @@ export async function setSource(i: number, src: Src, user?: string, path?: strin
 }
 export const retry = (i: number) => { const p = panes[i]; return setSource(i, p.src, p.user, p.path); };
 
-export async function go(i: number, raw: string, push = true, quiet = false): Promise<boolean> {
+export async function go(i: number, raw: string, push = true, quiet = false, row: string | null = null): Promise<boolean> {
   const p = panes[i];
   if (p.state !== 'ok') return false;
   const nav = ++p.nav, src = p.src, user = p.user;
+  p.opening = isLocal(src) ? null : row;
   let path: string, list: Entry[];
   try {
     // A relative path is taken from the folder on screen.
@@ -217,6 +219,9 @@ export async function go(i: number, raw: string, push = true, quiet = false): Pr
     p.pathErr = err.title;
     if (!quiet) toast(err.title, 'bad');
     return false;
+  } finally {
+    // An older request must not clear the next row's indicator.
+    if (p.nav === nav) p.opening = null;
   }
   if (p.nav !== nav || p.src !== src || p.user !== user) return false;
   if (push && path !== p.path) { p.back.push(p.path); if (p.back.length > 50) p.back.shift(); }
@@ -235,6 +240,7 @@ export async function reload(i: number) {
   const p = panes[i];
   if (p.state !== 'ok') return;
   const nav = ++p.nav, { src, user, path } = p;
+  p.opening = null;
   try {
     const list = await listDir(src, user, path);
     if (p.nav !== nav || p.path !== path || p.src !== src) return;
@@ -244,7 +250,7 @@ export async function reload(i: number) {
     if (p.cur && p.cur !== '..' && !has(p.cur)) p.cur = rows(i)[0]?.name ?? null;
   } catch (e) { errToast(e); }
 }
-export const goUp = (i: number) => { const par = upOf(panes[i].src, panes[i].path); if (par !== null) go(i, par); };
+export const goUp = (i: number) => { const par = upOf(panes[i].src, panes[i].path); if (par !== null) go(i, par, true, false, '..'); };
 export const goBack = (i: number) => { const b = panes[i].back.pop(); if (b) go(i, b, false); };
 export function refresh(i: number) {
   const p = panes[i];
@@ -295,7 +301,7 @@ export function openRow(i: number, e: Entry | undefined) {
   clearTimeout(renameTimer);
   if (!e) return;
   const p = panes[i];
-  if (e.dir) { go(i, childOf(p.src, p.path, e.name)); return; }
+  if (e.dir) { go(i, childOf(p.src, p.path, e.name), true, false, e.name); return; }
   openFile(i, e, 'view');
 }
 // ".." row: a cursor stop that is never part of the selection

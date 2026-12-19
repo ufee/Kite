@@ -87,10 +87,18 @@ pub struct KeyFile {
 
 impl KeyFile {
     pub fn load(path: &Path) -> Result<Self> {
+        Self::read(path, true)
+    }
+
+    /// A sidecar can help find an agent identity for login, but is not proof of which key to authorize.
+    pub fn for_install(path: &Path) -> Result<Self> {
+        Self::read(path, false)
+    }
+
+    fn read(path: &Path, allow_sidecar: bool) -> Result<Self> {
         let text = std::fs::read_to_string(path)
             .map(zeroize::Zeroizing::new)
             .map_err(|e| Error::KeyFile { path: path.display().to_string(), reason: e.kind().to_string() })?;
-        let pub_file = || russh::keys::load_public_key(pub_path(path)).ok();
         if let Ok(key) = PrivateKey::from_openssh(text.as_bytes()) {
             let public = Some(key.public_key().clone());
             let plain = (!key.is_encrypted()).then_some(key);
@@ -99,7 +107,11 @@ impl KeyFile {
         // PEM, PKCS#8, PuTTY: no public half without decrypting, the `.pub` file stands in.
         match russh::keys::decode_secret_key(&text, None) {
             Ok(key) => Ok(Self { path: path.into(), public: Some(key.public_key().clone()), plain: Some(key), text }),
-            Err(russh::keys::Error::KeyIsEncrypted) => Ok(Self { path: path.into(), public: pub_file(), plain: None, text }),
+            Err(russh::keys::Error::KeyIsEncrypted) if allow_sidecar => {
+                let public = russh::keys::load_public_key(pub_path(path)).ok();
+                Ok(Self { path: path.into(), public, plain: None, text })
+            }
+            Err(russh::keys::Error::KeyIsEncrypted) => Err(Error::NoPubkey),
             Err(e) => Err(Error::KeyFile { path: path.display().to_string(), reason: e.to_string() }),
         }
     }

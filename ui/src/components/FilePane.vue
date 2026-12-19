@@ -101,7 +101,7 @@ const isGhost = (name: string) => !!ui.dnd && ui.dnd.from === props.i && ui.dnd.
       <div v-if="hasUp(i)" class="row up" data-name=".." :title="tr('Наверх') + ' · Backspace'"
            :class="{ cur: p.cur === '..', 'drop-into': p.dropRow === '..' }" :style="grid"
            @click="clickUp(i)" @dblclick="goUp(i)" @contextmenu.prevent="openMenu('blank', $event, { i })">
-        <div class="fname"><Icon n="up" class="fup" /><span>..</span></div>
+        <div class="fname" :aria-busy="isLocal(p.src) ? undefined : p.opening === '..'"><Icon n="up" class="fup" /><span>..</span></div>
       </div>
       <div v-if="p.edit && p.edit.isNew" class="row sel" :style="grid">
         <div class="fname"><Icon n="folder" class="fdir" />
@@ -114,7 +114,7 @@ const isGhost = (name: string) => !!ui.dnd && ui.dnd.from === props.i && ui.dnd.
            :style="grid"
            @click="clickRow(i, e, $event)" @dblclick="openRow(i, e)" @contextmenu.prevent="rowMenu(i, e, $event)"
            @dragstart="dragStart(i, e, $event)" @dragend="dragEnd">
-        <div class="fname">
+        <div class="fname" :aria-busy="e.dir && !isLocal(p.src) ? p.opening === e.name : undefined">
           <Icon :n="inDrives(i) ? 'drive' : e.dir ? 'folder' : 'file'" :class="inDrives(i) ? 'ffile' : e.dir ? 'fdir' : 'ffile'" />
           <input v-if="p.edit && !p.edit.isNew && p.edit.name === e.name" v-model="p.edit.value" class="edit-in" spellcheck="false"
                  @keydown.enter.stop="commitEdit(i)" @keydown.esc.stop="cancelEdit(i)" @blur="commitEdit(i)" @click.stop @dblclick.stop>

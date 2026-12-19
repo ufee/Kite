@@ -38,8 +38,8 @@ pub async fn ssh_test(ssh: SshState<'_>, draft: Draft) -> Result<TestReport> {
 }
 
 #[tauri::command]
-pub async fn ssh_first_login(ssh: SshState<'_>, draft: Draft, install_key: bool) -> Result<()> {
-    ssh.inner().clone().first_login(&draft, install_key).await
+pub async fn ssh_install_key(ssh: SshState<'_>, draft: Draft) -> Result<()> {
+    ssh.inner().clone().install_key(&draft).await
 }
 
 #[tauri::command]

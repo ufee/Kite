@@ -82,7 +82,7 @@ function words(e: CoreError): [string, string] {
     case 'AUTH_MULTI': return [tr('Сервер просит второй фактор'), tr('Кроме пароля сервер задаёт ещё вопросы. Такой вход Kite не поддерживает.')];
     case 'AUTH_METHODS': return [tr('Нет подходящего способа входа'), tr('Сервер предлагает: {m}.', { m: e.methods })];
     case 'KEY_FILE': return [tr('Ключ не прочитан'), `${e.path}: ${e.reason}`];
-    case 'NO_PUBKEY': return [tr('Нет публичного ключа'), tr('Рядом с ключом нет файла .pub, а в агенте нет ключа ed25519.')];
+    case 'NO_PUBKEY': return [tr('Нет публичного ключа'), tr('Не удалось получить публичный ключ для установки.')];
     case 'KEY_CHECK': return [tr('Ключ добавлен, но вход по нему не прошёл'), e.reason];
     case 'PASSPHRASE': return [tr('Фраза не подошла'), ''];
     case 'CANCELLED': return [tr('Отменено'), ''];
@@ -205,7 +205,7 @@ export class TauriBackend extends MockBackend {
     try {
       const r = await call<TestReport>('ssh_test', { draft });
       const u = draft.user || 'root';
-      if (!r.login) return { ok: true, text: tr('Сервер доступен. Пароль проверим при сохранении, после ключа хоста') };
+      if (!r.login) return { ok: true, text: tr('Сервер доступен. Пароль не проверен: ключ хоста не подтверждён') };
       const base = tr(r.password ? 'Пароль подошёл · {u} · {ms} мс' : 'Подключение есть · {u} · {ms} мс', { u, ms: r.ms });
       return { ok: true, text: r.unverified ? `${base}. ${tr('Ключ хоста ещё не подтверждён')}` : base };
     } catch (e) {
@@ -213,7 +213,7 @@ export class TauriBackend extends MockBackend {
       return { ok: false, text: err.text && err.code !== 'AUTH_PASS' && err.code !== 'NO_SECRET' ? `${err.title}. ${err.text}` : err.title };
     }
   }
-  override sshFirstLogin(draft: ServerDraft, installKey: boolean) { return call<void>('ssh_first_login', { draft, installKey }); }
+  override sshInstallKey(draft: ServerDraft) { return call<void>('ssh_install_key', { draft }); }
   override hostkeyRespond(reqId: number, trust: boolean) { void invoke('hostkey_respond', { reqId, trust }); }
   override passphraseRespond(reqId: number, phrase: string | null, addToAgent: boolean) {
     return call<void>('passphrase_respond', { reqId, phrase, addToAgent });

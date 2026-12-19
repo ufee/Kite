@@ -147,7 +147,7 @@ pub fn run() {
             ipc::ssh::ssh_connect,
             ipc::ssh::ssh_disconnect,
             ipc::ssh::ssh_test,
-            ipc::ssh::ssh_first_login,
+            ipc::ssh::ssh_install_key,
             ipc::ssh::hostkey_respond,
             ipc::ssh::passphrase_respond,
             ipc::ssh::prompts_reset,
