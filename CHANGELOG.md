@@ -1,5 +1,14 @@
 # Changelog
 
+## v26.12.13
+
+Kite installs the SSH key you selected and lets you save a server even when it is offline.
+
+- **Add my SSH key** uses the default user's key and verifies login with that same key. An OpenSSH key no longer needs a matching `.pub` file. If you used this feature before, review `authorized_keys` on the affected servers: this update does not remove previously added keys.
+- **Save** no longer tests the connection. Use **Test** when you want to check it. If you ask Kite to install a key and that fails, you can still save the card without storing the password you entered.
+- When opening an SFTP folder or going up takes longer than 100 ms, the row icon fades into a small spinner.
+- The empty terminal message and button are centered in the whole panel.
+
 ## v26.12.12
 
 Reach private servers through one or more saved SSH jump hosts (ProxyJump).

@@ -12,7 +12,7 @@ members = ["crates/kite-agent-proto", "crates/kite-cli"]
 
 # One version for the app, kite-cli and the protocol crate: `kite-cli --version` must match the release.
 [workspace.package]
-version = "26.12.12"
+version = "26.12.13"
 
 [lib]
 name = "kite_lib"
