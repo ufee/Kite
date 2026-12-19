@@ -46,10 +46,15 @@ export function removeUser(d: Card, k: number) {
   if (u.name === d.defUser) d.defUser = d.users[0]?.name || '';
 }
 
-const draftOf = (d: Card): ServerDraft => ({
-  id: d.id, code: d.code.trim(), host: d.host.trim(), port: +d.port, user: d.defUser || 'root', jumpServerId: d.jumpServerId ?? null,
-  keyMode: d.keyMode, keyFile: d.keyFile, password: d.pass, authPass: !!srvBy(d.id)?.authPass,
-});
+function draftOf(d: Card): ServerDraft {
+  const user = d.defUser || 'root';
+  const key = d.users.find((u: { name: string }) => u.name === user)?.key;
+  const named = key && key !== 'auto';
+  return {
+    id: d.id, code: d.code.trim(), host: d.host.trim(), port: +d.port, user, jumpServerId: d.jumpServerId ?? null,
+    keyMode: named ? 'file' : d.keyMode, keyFile: named ? key : d.keyFile, password: d.pass, authPass: !!srvBy(d.id)?.authPass,
+  };
+}
 
 function routeError(d: Card) {
   const { error } = jumpRoute(new Map(servers.map(s => [s.id, s])), draftOf(d));
@@ -76,23 +81,19 @@ export function passHint(d: Card) {
   return tr(d.hasPass ? 'Войдём как {u} один раз, добавим ключ и удалим пароль' : 'Войдём как {u} один раз и добавим ключ. Пароль не сохраняем', { u: d.defUser });
 }
 
-/**
- * Logs in with the card's password before the server is saved, so a wrong one is caught right here.
- * A host key question lands above the card in the dialog stack. Returns false if the card must stay open.
- */
-async function firstLogin(d: Card): Promise<boolean> {
-  d.errs = {};
-  d.test = { state: 'run', text: tr(d.install ? 'Добавляем ключ…' : 'Проверяем пароль…') };
+/** Only an explicit key installation needs SSH on save. Never store its one-time password. */
+async function installKey(d: Card, keepPassword: boolean) {
+  d.test = { state: 'run', text: tr('Добавляем ключ…') };
   try {
-    await backend.sshFirstLogin(draftOf(d), d.install);
-    return true;
+    await backend.sshInstallKey(draftOf(d));
+    return 'installed';
   } catch (e) {
-    const err = isBackendError(e) ? e : null;
-    if (err?.code === 'AUTH_PASS') {
-      d.errs = { pass: err.title }; d.pass = '';
-      nextTick(() => document.querySelector<HTMLInputElement>('.pass-in')?.focus());
-    } else if (err && err.code !== 'HOSTKEY_REJECTED') d.errs = { pass: err.title };
-    return false;
+    if (!dlgOf(d)) return 'cancel';
+    const reason = isBackendError(e) ? e.title : String(e);
+    const text = keepPassword
+      ? tr('Сохранить сервер с прежним паролем?')
+      : tr('Сохранить сервер для входа по ключу? Пароль не сохранится.');
+    return await confirmBox(reason, text, 'Сохранить') ? 'skip' : 'cancel';
   } finally {
     d.test = null;
   }
@@ -143,10 +144,13 @@ async function save(d: Card) {
     d.errs = { pass: tr('Нужен пароль для {u}', { u: d.defUser }) };
     return showError();
   }
-  const login = !!d.pass || (!!was?.authPass && d.install);
-  if (login && !(await firstLogin(d))) return showError();
-  if (!dlgOf(d)) return; // the card was closed while logging in
-  const authPass = !d.install && (!!d.pass || !!was?.authPass);
+  const keepPassword = !!was?.authPass && wasUser === d.defUser;
+  let authPass = !d.install && (!!d.pass || keepPassword);
+  if (d.install && (d.pass || keepPassword)) {
+    const result = await installKey(d, keepPassword);
+    if (result === 'cancel' || !dlgOf(d)) return;
+    authPass = result === 'skip' && keepPassword;
+  }
   const fields: Omit<Server, 'id'> = {
     code: d.code, group: d.group.trim() || tr('Без группы'), description: d.desc.trim(), host: d.host, port: +d.port,
     users: d.users.map((u: { name: string; key: string }) => ({ name: u.name.trim(), key: u.key })),
@@ -157,7 +161,7 @@ async function save(d: Card) {
   const changedRoute = was && ((was.jumpServerId ?? null) !== fields.jumpServerId || was.host !== fields.host || was.port !== fields.port || was.defaultUser !== fields.defaultUser);
   // A password-only server keeps its password in the OS keychain; key login drops it. The keychain
   // goes first: if it fails, the list stays as it was and the card stays open with the error.
-  if (authPass && d.pass) {
+  if (authPass && !d.install && d.pass) {
     try {
       await backend.secretSet(id, d.defUser, d.pass);
     } catch (e) {

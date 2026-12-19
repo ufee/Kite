@@ -369,14 +369,14 @@ export class MockBackend implements Backend {
     return { ok: true, text: tr('Подключение есть · {u} · {ms} мс', { u: d.user || 'root', ms: 30 + Math.floor(Math.random() * 60) }) };
   }
 
-  async sshFirstLogin(d: ServerDraft, installKey: boolean) {
+  async sshInstallKey(d: ServerDraft) {
     await this.via(this.route(d).hops);
     if (!(await this.askHostKey(d.id ?? '', d.code, d.host, d.port))) throw fail('HOSTKEY_REJECTED', tr('Подключение отменено'), tr('Ключ хоста не подтверждён.'));
     await sleep(700);
     if (this.isOffline(d.host)) throw fail('TIMEOUT', tr('Нет ответа от {addr}', { addr: `${d.host}:${d.port}` }));
     if (d.password === 'wrong') throw fail('AUTH_PASS', tr('Неверный пароль'));
     this.add(d.code, 'AUTH', `password · ${d.user}`, '', 'ok', true);
-    if (installKey) this.add(d.code, 'KEY', tr('Ключ {k} добавлен в authorized_keys', { k: d.keyFile || 'id_ed25519' }), '', 'ok', true);
+    this.add(d.code, 'KEY', tr('Ключ {k} добавлен в authorized_keys', { k: d.keyFile || 'id_ed25519' }), '', 'ok', true);
   }
 
   async hostkeyKnown(host: string, port: number) { return this.known.get(hostKey(host, port)) ?? null; }

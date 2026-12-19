@@ -930,20 +930,16 @@ impl Ssh {
         })
     }
 
-    /// Logs in with the card's password before the server is saved. With `install` puts our public
-    /// key into `~/.ssh/authorized_keys` and proves it with a key login; success only after that.
-    pub async fn first_login(self: &Arc<Self>, d: &Draft, install: bool) -> Result<()> {
+    /// Use the password only to install the key, then prove a login with that exact key.
+    pub async fn install_key(self: &Arc<Self>, d: &Draft) -> Result<()> {
         let t = d.target();
-        let Method::Password(pass) = d.method().await? else { return Err(Error::AuthPass) };
-        let source = d.key_source();
-        let (pubkey, check_with) = if install { Some(auth::public_to_install(&source).await?) } else { None }.unzip();
-        let method = Method::Password(pass);
+        let method @ Method::Password(_) = d.method().await? else { return Err(Error::AuthPass) };
+        if d.key_mode == KeyMode::File && d.key_file.trim().is_empty() {
+            return Err(Error::NoPubkey);
+        }
+        let (pubkey, check_with) = auth::public_to_install(&d.key_source()).await?;
         let (session, _) = self.open_session(&t, &method, HostMode::Ask).await?;
         drop(method);
-        let Some(pubkey) = pubkey else {
-            session.close().await;
-            return Ok(());
-        };
         let added = sftp::install_key(&session, &pubkey).await;
         session.close().await;
         match added {
@@ -954,7 +950,7 @@ impl Ssh {
                 return Err(e);
             }
         }
-        let check = Method::Keys(check_with.unwrap_or(source));
+        let check = Method::Keys(check_with);
         match self.handshake(&t, &check, HostMode::Ask).await {
             Ok((Shaken { handle: h, .. }, _)) => {
                 let _ = h.disconnect(Disconnect::ByApplication, "", "en").await;

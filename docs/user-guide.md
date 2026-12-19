@@ -19,7 +19,7 @@ Kite is one window with three parts: the server list on the left, two file panes
 | Default key | **Auto**: the OpenSSH agent, then `~/.ssh/id_ed25519`. **Key file**: a chosen file |
 | Advanced | Start folder (home by default), keepalive interval |
 
-**Test** checks the address and key login before saving; a password is checked on save.
+**Test** checks the connection and login. Kite never sends a password to an unverified host. **Save** works even after a failed test. It only connects if you ask Kite to install an SSH key.
 
 While the list is empty, **Import** under **Add server** brings in a [servers.json](servers-json.md) from another machine.
 
@@ -33,7 +33,7 @@ Save `office` as **Direct**, choose **Via office** on `edge`, then **Via edge** 
 
 - **Key** (recommended). Kite uses the OpenSSH agent and the keys in `~/.ssh`. An encrypted key asks for its passphrase once; tick **Add to the OpenSSH agent** and ssh, git and Kite stop asking. Kite never stores passphrases.
 - **Password.** For the default user, saved in Windows Credential Manager, the Linux Secret Service or the macOS Keychain, never in Kite files.
-- **Add my SSH key.** Enter the password once: Kite logs in, appends your public key to `authorized_keys`, checks a key login and forgets the password.
+- **Add my SSH key.** Kite uses the password once, adds the selected user's public key to `authorized_keys` and checks login with that key. OpenSSH key files do not need a separate `.pub` file. If installation or login fails, you can still save the server without retrying. Kite discards the password you entered and keeps any previously saved password for the same user.
 
 Two-factor logins (more than one prompt) are not supported.
 
