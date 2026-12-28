@@ -5,7 +5,7 @@
  * a transfer engine, external editing and pretend shells.
  */
 import type {
-  AgentStatus, AiAnswer, AiAsk, AiPolicy, AiRunning, Backend, BackendError, BatchReport, ConflictPolicy, Endpoint, Entry, HostKeyRequest, LogRow, PassphraseRequest,
+  TunnelStatus, AgentStatus, AiAnswer, AiAsk, AiPolicy, AiRunning, Backend, BackendError, BatchReport, ConflictPolicy, Endpoint, Entry, HostKeyRequest, LogRow, PassphraseRequest,
   PtyExit, Server, ServerConfig, ServerDraft, ServerId, SessionState, Src, StateDoc, TestResult, TextFile, TransferItem, Unlisten, UpdateInfo,
 } from '../types';
 import type { Store } from '../store';
@@ -44,6 +44,7 @@ const hostKey = (host: string, port: number) => `${host}:${port}`;
 const actualFp = (host: string, port: number) => fingerprint(hostKey(host, port));
 /** Plain copy without the demo-only fields. */
 const copyServer = (s: Server): Server => ({
+  tunnels: s.tunnels?.map(t => ({ ...t })),
   id: s.id, code: s.code, group: s.group, description: s.description, host: s.host, port: s.port,
   users: s.users.map(u => ({ ...u })), defaultUser: s.defaultUser, keyMode: s.keyMode, keyFile: s.keyFile,
   authPass: s.authPass, startDir: s.startDir, keepalive: s.keepalive, jumpServerId: s.jumpServerId ?? null,
@@ -60,7 +61,7 @@ export class MockBackend implements Backend {
   private demo = new Map<ServerId, DemoServer>();
   private known = new Map<string, string>();
   private strict = true;
-  private aiPolicy: AiPolicy = { enabled: false, confirm: true, groups: {} };
+  private aiPolicy: AiPolicy = { enabled: false, confirm: true, groups: {}, tunnels: {} };
   private sessions = new Map<string, SessionState>();
   private pending = new Map<string, Promise<void>>();
   /** A live or pending session belongs to the route it was opened with. */
@@ -131,9 +132,15 @@ export class MockBackend implements Backend {
     if (saved) this.useServers(saved);
     return { servers: [...this.servers.values()].map(copyServer), groups: [...this.groups] };
   }
-  async serversSave(cfg: ServerConfig) {
+  async serversSave(cfg: ServerConfig, rename?: [string, string]) {
     const saved = { servers: cfg.servers.map(copyServer), groups: [...cfg.groups] };
-    await this.store.serversSave(saved);
+    await this.store.serversSave(saved, rename);
+    for (const map of [this.aiPolicy.groups, this.aiPolicy.tunnels]) {
+      if (rename && !this.groups.includes(rename[1]) && Object.hasOwn(map, rename[0])) map[rename[1]] = map[rename[0]];
+      for (const name of Object.keys(map)) if (!saved.groups.includes(name)) delete map[name];
+    }
+    this.runs = this.runs.filter(r => saved.servers.some(s => s.id === r.serverId && s.tunnels?.some(t => t.id === r.presetId)));
+    this.emit('tunnels');
     this.useServers(saved);
   }
   protected useServers(cfg: ServerConfig) {
@@ -255,7 +262,36 @@ export class MockBackend implements Backend {
     }
   }
 
-  async sshConnect(server: Server, user: string): Promise<void> {
+  private runs: TunnelStatus[] = [];
+  private interactive = new Set<string>();
+  onTunnels(cb: () => void) { return this.on('tunnels', cb); }
+  async tunnelList() { return this.runs.map(r => ({ ...r })); }
+  async tunnelStart(serverId: ServerId, presetId: string) {
+    const preset = this.servers.get(serverId)?.tunnels?.find(t => t.id === presetId);
+    if (!preset || this.runs.some(r => r.presetId === presetId && r.state !== 'error')) return;
+    const run: TunnelStatus = { id: crypto.randomUUID(), serverId, presetId, preset, state: 'starting', agent: null, error: null, channelError: null, port: null };
+    this.runs = this.runs.filter(r => r.presetId !== presetId).concat(run);
+    this.emit('tunnels');
+    await sleep(900);
+    if (!this.runs.includes(run)) return;
+    let port = preset.localPort || 51000;
+    if (!preset.localPort) while (this.runs.some(r => r.port === port)) port++;
+    if (this.runs.some(r => r.port === port)) { run.state = 'error'; run.error = 'port_busy'; }
+    else { run.state = 'active'; run.port = port; }
+    this.emit('tunnels');
+  }
+  async tunnelStop(id: string) {
+    this.runs = this.runs.filter(r => r.id !== id);
+    this.emit('tunnels');
+  }
+  async sshConnect(server: Server, user: string, interactive = false): Promise<void> {
+    await this.ensureSession(server, user);
+    if (interactive && user === server.defaultUser && !this.interactive.has(server.id)) {
+      this.interactive.add(server.id);
+      for (const t of server.tunnels ?? []) if (t.autoStart) void this.tunnelStart(server.id, t.id);
+    }
+  }
+  private async ensureSession(server: Server, user: string): Promise<void> {
     const s = this.servers.get(server.id) ?? server, k = skey(s.id, user);
     const { hops, key } = this.route(s);
     const running = this.pending.get(k);
@@ -347,6 +383,11 @@ export class MockBackend implements Backend {
   }
 
   async sshDisconnect(server: ServerId, user?: string) {
+    if (!user) {
+      this.interactive.delete(server);
+      this.runs = this.runs.filter(r => r.serverId !== server);
+      this.emit('tunnels');
+    }
     for (const k of [...this.sessions.keys()]) {
       const [id, u] = k.split('|');
       if (id !== server || (user !== undefined && u !== user)) continue;
@@ -805,12 +846,12 @@ export class MockBackend implements Backend {
 
   /* ---------- Terminal ---------- */
   async ptyOpen(src: Src, user: string, cwd: string, _shell: string, _cols: number, _rows: number,
-    onData: (d: string | Uint8Array) => void, onExit: (reason: PtyExit) => void) {
+    onData: (d: string | Uint8Array) => void, onExit: (reason: PtyExit) => void, interactive = false) {
     let session: string | null = null, code = '';
     if (!isLocal(src)) {
       const s = this.servers.get(src);
       if (!s) throw fail('ENOENT', tr('Сервер удалён из списка'));
-      await this.sshConnect(s, user);
+      await this.sshConnect(s, user, interactive);
       session = skey(src, user); code = s.code;
       try { cwd = this.fs.resolve(src, user, cwd || homeOf(user)); } catch { cwd = homeOf(user); }
     } else {

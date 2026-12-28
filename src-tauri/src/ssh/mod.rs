@@ -15,7 +15,7 @@ pub mod sftp;
 
 use std::{
     borrow::Cow,
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     path::PathBuf,
     sync::{
         Arc, Mutex, Weak,
@@ -128,6 +128,7 @@ pub struct Target {
     pub keepalive: u32,
     jump_server_id: Option<String>,
     draft: bool,
+    tunnel: Option<tokio_util::sync::CancellationToken>,
 }
 
 impl Target {
@@ -256,7 +257,7 @@ impl client::Handler for Client {
     }
 
     async fn disconnected(&mut self, reason: client::DisconnectReason<Self::Error>) -> std::result::Result<(), Self::Error> {
-        let _ = self.shake.dropped.send(true);
+        self.shake.dropped.send_replace(true);
         match reason {
             client::DisconnectReason::ReceivedDisconnect(_) => Ok(()),
             client::DisconnectReason::Error(e) => Err(e),
@@ -336,7 +337,7 @@ type OnLive = Box<dyn Fn(&str) + Send + Sync>;
 
 enum Slot {
     Pending { epoch: u64, fut: Shared<BoxFuture<'static, Result<Arc<Session>>>> },
-    Live { epoch: u64, session: Arc<Session> },
+    Live { epoch: u64, generation: u64, session: Arc<Session> },
 }
 
 pub struct Ssh {
@@ -348,7 +349,8 @@ pub struct Ssh {
     handshakes: Arc<Semaphore>,
     known_lock: tokio::sync::Mutex<()>,
     slots: Mutex<HashMap<Pair, Slot>>,
-    reconnecting: Mutex<HashSet<Pair>>,
+    // A background retry preserves the interactive generation until retries are exhausted.
+    reconnecting: Mutex<HashMap<Pair, u64>>,
     /// Told the server id whenever a session goes live, by hand or by a reconnect: the transfer
     /// queue resumes what a disconnect paused.
     on_live: std::sync::OnceLock<OnLive>,
@@ -366,18 +368,18 @@ impl Ssh {
             handshakes: Arc::new(Semaphore::new(HANDSHAKES)),
             known_lock: tokio::sync::Mutex::new(()),
             slots: Mutex::new(HashMap::new()),
-            reconnecting: Mutex::new(HashSet::new()),
+            reconnecting: Mutex::new(HashMap::new()),
             on_live: std::sync::OnceLock::new(),
             epoch: AtomicU64::new(0),
         })
     }
 
     pub fn set_strict(&self, on: bool) {
-        self.strict.store(on, Ordering::Relaxed);
+        self.strict.store(on, Ordering::SeqCst);
     }
 
     pub fn strict(&self) -> bool {
-        self.strict.load(Ordering::Relaxed)
+        self.strict.load(Ordering::SeqCst)
     }
 
     fn status(&self, server: &str, user: &str, state: Option<SessionState>) {
@@ -424,7 +426,11 @@ impl Ssh {
         let fp = known_hosts::fingerprint(key);
         let src = shake.code.as_str();
         let algo = key.algorithm().as_str().to_owned();
-        if !self.strict.load(Ordering::Relaxed) {
+        if !self.strict() {
+            if shake.mode == HostMode::Agent {
+                shake.set_seen(HostSeen::Rejected);
+                return false;
+            }
             self.log.add(src, "KEY", format!("{algo} {fp}"), "Ключ хоста не проверяется: проверка выключена", State::Err);
             shake.set_seen(HostSeen::Unchecked);
             return true;
@@ -610,8 +616,23 @@ impl Ssh {
         if matches!(seen, HostSeen::Unverified(_)) && (mode == HostMode::ReportJump || matches!(method, Method::Password(_))) {
             return Ok(Shaken { handle, seen, dropped, fwd: shake.fwd.clone(), openssh: shake.openssh.load(Ordering::Relaxed) });
         }
+        // This runs for *each* hop, before even authenticate_none sends the login name.
+        if t.tunnel.as_ref().is_some_and(|stop| stop.is_cancelled()) {
+            return Err((Error::Cancelled, false));
+        }
+        if mode == HostMode::Agent && (!self.strict() || !matches!(seen, HostSeen::Known | HostSeen::Trusted)) {
+            return Err((Error::HostkeyRejected, false));
+        }
         let who = auth::Who { permit: Some(&shake.permit), waited: Some(&shake.waited), ..t.who() };
-        let res = auth::login(self, &mut handle, &who, method).await;
+        let res = if let Some(stop) = &t.tunnel {
+            tokio::select! {
+                biased;
+                _ = stop.cancelled() => return Err((Error::Cancelled, false)),
+                result = auth::login(self, &mut handle, &who, method) => result,
+            }
+        } else {
+            auth::login(self, &mut handle, &who, method).await
+        };
         drop(shake.permit.lock().await.take());
         match res {
             Ok(()) => Ok(Shaken { handle, seen, dropped, fwd: shake.fwd.clone(), openssh: shake.openssh.load(Ordering::Relaxed) }),
@@ -661,6 +682,7 @@ impl Ssh {
             keepalive: server.keepalive,
             jump_server_id: server.jump_server_id.clone(),
             draft: false,
+            tunnel: None,
         }
     }
 
@@ -672,6 +694,25 @@ impl Ssh {
             return pass.map(Method::Password).ok_or(Error::NoSecret);
         }
         Ok(Method::Keys(key_source(server, user)))
+    }
+
+    /// A dedicated route for local forwarding. Neither opens SFTP nor touches a pooled session.
+    pub async fn open_tunnel(
+        self: &Arc<Self>,
+        server: &Server,
+        hops: &[Server],
+        agent: bool,
+        stop: tokio_util::sync::CancellationToken,
+    ) -> Result<(Handle<Client>, watch::Receiver<bool>)> {
+        let mut target = Self::target(server, &server.default_user);
+        target.tunnel = Some(stop);
+        let method = Self::method_for(server, &server.default_user).await?;
+        let mode = if agent { HostMode::Agent } else { HostMode::Ask };
+        let (login, _) = self.handshake_route(&target, &method, mode, hops.to_vec()).await?;
+        if agent && (!self.strict() || !matches!(login.seen, HostSeen::Known | HostSeen::Trusted)) {
+            return Err(Error::HostkeyRejected);
+        }
+        Ok((login.handle, login.dropped))
     }
 
     /// A second connection of the pair for transfers, so a big file does not slow the terminal echo.
@@ -711,6 +752,14 @@ impl Ssh {
     /// The server is connected, under any user.
     pub fn has_session(&self, server: &str) -> bool {
         self.slots().iter().any(|((s, _), slot)| s == server && matches!(slot, Slot::Live { session, .. } if !session.is_closed()))
+    }
+
+    /// A delayed IPC completion must not count as a login on a replacement session.
+    pub(crate) fn generation(&self, id: &str, user: &str, connected: &Arc<Session>) -> Option<u64> {
+        match self.slots().get(&(id.into(), user.into())) {
+            Some(Slot::Live { generation, session, .. }) if Arc::ptr_eq(connected, session) && !session.is_closed() => Some(*generation),
+            _ => None,
+        }
     }
 
     /// The session of the pair, connecting if needed. Callers that come while it connects share the result.
@@ -771,7 +820,8 @@ impl Ssh {
             if ours {
                 match &res {
                     Ok((session, _)) => {
-                        slots.insert(pair.clone(), Slot::Live { epoch, session: session.clone() });
+                        let generation = self.reconnecting.lock().unwrap_or_else(|e| e.into_inner()).get(&pair).copied().unwrap_or(epoch);
+                        slots.insert(pair.clone(), Slot::Live { epoch, generation, session: session.clone() });
                     }
                     Err(_) => {
                         slots.remove(&pair);
@@ -796,7 +846,7 @@ impl Ssh {
             }
             Err(e) => {
                 if ours {
-                    let again = self.reconnecting.lock().unwrap_or_else(|e| e.into_inner()).contains(&pair);
+                    let again = self.reconnecting.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&pair);
                     self.status(&pair.0, &pair.1, Some(if again { SessionState::Wait } else { SessionState::Bad }));
                 }
                 Err(e)
@@ -828,15 +878,14 @@ impl Ssh {
         let pair: Pair = (server.id.clone(), user.clone());
         {
             let mut slots = self.slots();
-            if !matches!(slots.get(&pair), Some(Slot::Live { epoch: g, .. }) if *g == epoch) {
-                return;
-            }
+            let Some(Slot::Live { epoch: g, generation, .. }) = slots.get(&pair) else { return };
+            if *g != epoch { return; }
+            self.reconnecting.lock().unwrap_or_else(|e| e.into_inner()).insert(pair.clone(), *generation);
             slots.remove(&pair);
         }
         self.log.err(&server.code, "SSH", msg!("Соединение потеряно · {u}", u = user), "");
         self.status(&pair.0, &pair.1, Some(SessionState::Wait));
-        self.reconnecting.lock().unwrap_or_else(|e| e.into_inner()).insert(pair.clone());
-        let still = |me: &Self| me.reconnecting.lock().unwrap_or_else(|e| e.into_inner()).contains(&pair);
+        let still = |me: &Self| me.reconnecting.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&pair);
         let mut ok = false;
         let mut server = server;
         for (k, pause) in RECONNECT.iter().enumerate() {
@@ -859,7 +908,7 @@ impl Ssh {
             }
         }
         let was = self.reconnecting.lock().unwrap_or_else(|e| e.into_inner()).remove(&pair);
-        if !ok && was && !self.slots().contains_key(&pair) {
+        if !ok && was.is_some() && !self.slots().contains_key(&pair) {
             self.status(&pair.0, &pair.1, Some(SessionState::Bad));
         }
     }
@@ -882,7 +931,7 @@ impl Ssh {
         }
         let was_reconnecting: Vec<Pair> = {
             let mut rec = self.reconnecting.lock().unwrap_or_else(|e| e.into_inner());
-            let hit: Vec<Pair> = rec.iter().filter(|(s, u)| s == server && user.is_none_or(|x| x == u)).cloned().collect();
+            let hit: Vec<Pair> = rec.keys().filter(|(s, u)| s == server && user.is_none_or(|x| x == u)).cloned().collect();
             for p in &hit {
                 rec.remove(p);
             }
@@ -995,6 +1044,7 @@ impl Draft {
             keepalive: 0,
             jump_server_id: self.jump_server_id.clone(),
             draft: true,
+            tunnel: None,
         }
     }
 

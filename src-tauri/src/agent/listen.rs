@@ -206,7 +206,7 @@ async fn handle<S: AsyncRead + AsyncWrite + Send + 'static>(agent: Arc<Agent>, s
     let (mut rd, mut wr) = tokio::io::split(stream);
     let hello = tokio::time::timeout(Duration::from_millis(proto::HELLO_MS), read_frame::<_, Request>(&mut rd)).await;
     let Ok(Ok(Some(Request::Hello { proto: p, client, agent: name }))) = hello else { return };
-    if p != PROTO && p + 1 != PROTO {
+    if !(1..=PROTO).contains(&p) {
         let v = env!("CARGO_PKG_VERSION");
         let msg = if p > PROTO {
             format!("Kite {v} speaks protocol {PROTO}, this kite-cli {p}: update Kite")
@@ -235,7 +235,7 @@ async fn handle<S: AsyncRead + AsyncWrite + Send + 'static>(agent: Arc<Agent>, s
         }
         let _ = wr.shutdown().await;
     });
-    let _ = tx.send((Event::Hello { proto: PROTO, version: env!("CARGO_PKG_VERSION").to_owned() }, 0));
+    let _ = tx.send((Event::Hello { proto: PROTO, tunnels: true, version: env!("CARGO_PKG_VERSION").to_owned() }, 0));
     let call = match tokio::time::timeout(CALL_TIMEOUT, read_frame::<_, Request>(&mut rd)).await {
         Ok(Ok(Some(r))) => r,
         Ok(Err(e)) => {
@@ -248,6 +248,7 @@ async fn handle<S: AsyncRead + AsyncWrite + Send + 'static>(agent: Arc<Agent>, s
             return;
         }
     };
+    let tunnel = matches!(&call, Request::StartTunnel(_) | Request::ListTunnels(_) | Request::StopTunnel(_));
     let streams = matches!(&call, Request::Run(r) if r.stdin_stream) && peer.streams();
     let (stdin_tx, stdin) = if streams {
         let (t, r) = mpsc::channel(STDIN_QUEUE);
@@ -258,8 +259,17 @@ async fn handle<S: AsyncRead + AsyncWrite + Send + 'static>(agent: Arc<Agent>, s
     let reader = tokio::spawn(read_rest(rd, stdin_tx, cancel_tx));
     let conn = Conn { tx, budget, cancel, stdin };
     dispatch(&agent, &peer, call, conn).await;
-    let _ = writer.await;
+    if tunnel {
+        let mut writer = writer;
+        if tokio::time::timeout(Duration::from_secs(3), &mut writer).await.is_err() {
+            writer.abort();
+            let _ = writer.await;
+        }
+    } else {
+        let _ = writer.await;
+    }
     reader.abort();
+    let _ = reader.await;
 }
 
 /// Reader after the call: streamed stdin goes on to the command, waiting while it does not take
@@ -296,6 +306,21 @@ async fn dispatch(agent: &Arc<Agent>, peer: &Peer, call: Request, mut conn: Conn
     match call {
         Request::Hello { proto: 0, .. } => {}
         Request::Hello { .. } => conn.send(Event::error(ErrorCode::BadRequest, "one hello per connection")),
+        Request::StartTunnel(req) => {
+            if let Err(r) = agent.start_tunnel(peer, req, &mut conn).await {
+                conn.send(r.event());
+            }
+        }
+        Request::ListTunnels(req) => conn.send(agent.list_tunnels(req)),
+        Request::StopTunnel(req) => {
+            // accept() authenticated the OS account. The caller's self-declared kind
+            // is not an identity: check the stored owner kind, never the caller's label.
+            if agent.tunnels.stop(&req.tunnel_id, true).await.is_ok() {
+                conn.send(Event::TunnelStopped);
+            } else {
+                conn.send(Event::error(ErrorCode::NotFound, "no such CLI tunnel"));
+            }
+        }
         Request::Servers => {
             let servers = agent.servers();
             agent.journal.write(Entry { agent: &peer.agent, op: "servers", decision: "auto", ..Default::default() });

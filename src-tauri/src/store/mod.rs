@@ -24,7 +24,7 @@ use serde_json::Value;
 
 #[cfg(test)]
 pub use servers::ServerUser;
-pub use servers::{KeyMode, Server, ServerConfig};
+pub use servers::{KeyMode, Server, ServerConfig, Tunnel};
 
 /// Terminal history is capped by the UI at 1000 lines; this guards the disk against a runaway tab.
 const TERM_MAX_BYTES: usize = 4 << 20;
@@ -82,6 +82,7 @@ impl Store {
 
     pub fn save_servers(&self, cfg: &ServerConfig) -> std::io::Result<()> {
         let invalid = |e: crate::error::Error| std::io::Error::new(std::io::ErrorKind::InvalidInput, e.to_string());
+        cfg.check_tunnels().map_err(std::io::Error::other)?;
         let routes = Routes::new(cfg.clone()).map_err(invalid)?;
         routes.validate().map_err(invalid)?;
         let mut current = self.routes.write().unwrap_or_else(|e| e.into_inner());

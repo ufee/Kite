@@ -95,6 +95,9 @@ pub enum Request {
     },
     /// Changes named fields of one server card. Proto 2.
     Update(UpdateCall),
+    ListTunnels(ListTunnels),
+    StartTunnel(StartTunnel),
+    StopTunnel(StopTunnel),
     /// A piece of streamed stdin, after [`Event::Started`] of a `run` with `stdin_stream`.
     StdinData {
         /// Base64, at most [`STDIN_CHUNK`] bytes.
@@ -102,6 +105,43 @@ pub enum Request {
     },
     /// The streamed stdin ended.
     StdinEof,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ListTunnels {
+    pub server_id: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct StartTunnel {
+    pub server_id: String,
+    pub preset_id: Option<String>,
+    pub name: Option<String>,
+    pub local_port: Option<u16>,
+    pub remote_host: Option<String>,
+    pub remote_port: Option<u16>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct StopTunnel {
+    pub tunnel_id: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct TunnelInfo {
+    pub server_id: String,
+    pub preset_id: Option<String>,
+    pub tunnel_id: Option<String>,
+    pub name: String,
+    pub local_host: String,
+    pub local_port: u16,
+    pub remote_host: String,
+    pub remote_port: u16,
+    pub state: String,
+    pub owner: Option<ClientKind>,
 }
 
 fn is_false(v: &bool) -> bool {
@@ -236,7 +276,16 @@ pub enum Event {
     Hello {
         proto: u32,
         version: String,
+        #[serde(default)]
+        tunnels: bool,
     },
+    Tunnels {
+        tunnels: Vec<TunnelInfo>,
+    },
+    TunnelReady {
+        tunnel: TunnelInfo,
+    },
+    TunnelStopped,
     Servers {
         servers: Vec<ServerInfo>,
     },
@@ -449,6 +498,17 @@ pub fn endpoint(data_dir: &Path) -> io::Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gateway_forbids_bind_override_before_dispatch() {
+        for field in ["local_host", "localHost", "bind", "type"] {
+            let mut value = serde_json::json!({"op":"start_tunnel","server_id":"s","preset_id":"p"});
+            value[field] = serde_json::json!("0.0.0.0");
+            let frame = encode(&value).unwrap();
+            assert!(decode::<Request>(&frame[4..]).is_err());
+        }
+        assert!(serde_json::from_str::<Request>(r#"{"op":"servers","extra":true}"#).is_ok());
+    }
 
     #[test]
     fn frames_round_trip_and_stop_at_the_limit() {

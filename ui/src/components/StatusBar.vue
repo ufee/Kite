@@ -9,6 +9,7 @@ import { toggleLog } from '../state/log';
 import { getUpdate, short, upd } from '../state/update';
 import { idleInfo } from '../state/panes';
 import { active, pauseAll, qErr, qStat, queue, routeLabel } from '../state/queue';
+import { activeTunnels, openTunnels } from '../state/tunnels';
 import { aiRunning, aiStopAll } from '../state/ai';
 import Icon from './Icon.vue';
 import Wave from './Wave.vue';
@@ -38,6 +39,7 @@ const aiTitle = computed(() => aiRunning.value.map(r => `${r.agent} · ${r.user}
     </template>
     <span v-else class="faint ell">{{ idleInfo() }}</span>
     <div class="grow"></div>
+    <button v-if="activeTunnels.length" class="textbtn" @click="openTunnels()"><Icon n="link" s="s" />{{ tr('Туннели: {n}', { n: activeTunnels.length }) }}</button>
     <button v-if="aiRunning.length" class="textbtn" style="color:var(--warn)" :title="aiTitle" @click="aiStopAll"><Icon n="x" s="s" />{{ tr('Агент: {n}', { n: aiRunning.length }) }}</button>
     <button v-if="qErr.length" class="textbtn" style="color:var(--bad)" @click="ui.queueOpen = !ui.queueOpen"><Icon n="warn" s="s" />{{ tr('Ошибок: {n}', { n: qErr.length }) }}</button>
     <button v-if="queue.length" class="textbtn" :class="{ on: ui.queueOpen }" :title="tr('Очередь передач')" @click="ui.queueOpen = !ui.queueOpen">{{ tr('Очередь') }}<span class="faint">{{ active.length }}</span></button>

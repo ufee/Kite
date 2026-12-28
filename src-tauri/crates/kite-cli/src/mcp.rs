@@ -1,4 +1,4 @@
-//! `kite-cli mcp`: the same three calls as an MCP server over stdio (newline-delimited JSON-RPC).
+//! `kite-cli mcp`: the same gateway calls as an MCP server over stdio (newline-delimited JSON-RPC).
 //! Kept by hand on purpose: four methods do not need an SDK, an async runtime or a schema crate.
 //! Every tools/call runs on its own thread with its own connection to Kite; a cancellation breaks
 //! that connection, and Kite stops the command when its caller goes away.
@@ -6,9 +6,10 @@
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, Write};
 use std::process::ExitCode;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration,Instant};
+use std::sync::mpsc;
 
 use kite_agent_proto::{self as proto, ClientKind, Event, Request, RunCall, Stream};
 use serde_json::{json, Value};
@@ -24,14 +25,77 @@ const INSTRUCTIONS: &str = "Kite is the person's SSH client. kite_servers lists 
 a command on one of them with Kite's saved keys (you never get the keys); kite_add_servers adds servers to a group. \
 Depending on the group, the person may have to confirm a command or new servers in Kite, so the call can wait.";
 
-type Out = Arc<Mutex<std::io::Stdout>>;
+// A blocked OS write must not hold the registry lock or the gateway connection.
+// This process is one MCP transport. Exiting it closes *only* its own channels,
+// including on a broken pipe after a successful start or an ambiguous partial write.
+const DELIVERY: Duration = Duration::from_secs(3);
+const QUEUED: u8 = 0;
+const WRITING: u8 = 1;
+const ACKED: u8 = 2;
+const CANCELLED: u8 = 3;
+struct Frame {
+    line: String,
+    deadline: Instant,
+    delivery: Option<(Arc<AtomicU8>, mpsc::Sender<()>)>,
+    ack: mpsc::Sender<bool>,
+}
+type Out = mpsc::SyncSender<Frame>;
 type Calls = Arc<Mutex<HashMap<String, Arc<Call>>>>;
 
+fn broken() -> ! {
+    std::process::exit(5)
+}
+
+impl Frame {
+    fn write(self, stdout: &mut impl Write) -> std::io::Result<()> {
+        if let Some((state, _)) = &self.delivery
+            && state.compare_exchange(QUEUED, WRITING, Ordering::SeqCst, Ordering::SeqCst).is_err()
+        {
+            return Ok(());
+        }
+        if Instant::now() >= self.deadline {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        stdout.write_all(self.line.as_bytes())?;
+        stdout.flush()?;
+        if Instant::now() >= self.deadline {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        if let Some((state, notify)) = self.delivery {
+            state.store(ACKED, Ordering::SeqCst);
+            let _ = notify.send(());
+        }
+        let _ = self.ack.send(true);
+        Ok(())
+    }
+}
+
+fn writer() -> Out {
+    let (tx, rx) = mpsc::sync_channel::<Frame>(32);
+    std::thread::spawn(move || {
+        let mut stdout = std::io::stdout().lock();
+        for frame in rx {
+            if frame.write(&mut stdout).is_err() {
+                broken();
+            }
+        }
+    });
+    tx
+}
+
 fn send(out: &Out, msg: &Value) {
-    let mut line = msg.to_string();
-    line.push('\n');
-    let mut o = out.lock().unwrap_or_else(|e| e.into_inner());
-    let _ = o.write_all(line.as_bytes()).and_then(|_| o.flush());
+    let deadline = Instant::now() + DELIVERY;
+    let (ack, rx) = mpsc::channel();
+    let frame = Frame { line: format!("{msg}\n"), deadline, delivery: None, ack };
+    if out.try_send(frame).is_err() {
+        broken();
+    }
+    // Even non-tunnel responses can stall a transport which already owns tunnels.
+    std::thread::spawn(move || {
+        if rx.recv_timeout(deadline.saturating_duration_since(Instant::now())).is_err() {
+            broken();
+        }
+    });
 }
 
 fn reply(out: &Out, id: &Value, result: Value) {
@@ -43,7 +107,7 @@ fn reply_error(out: &Out, id: &Value, code: i32, message: &str) {
 }
 
 pub fn serve(agent: Option<String>) -> ExitCode {
-    let out: Out = Arc::new(Mutex::new(std::io::stdout()));
+    let out = writer();
     let calls: Calls = Arc::default();
     let mut agent = agent;
     for line in std::io::stdin().lock().lines() {
@@ -99,20 +163,39 @@ fn handle(msg: Value, out: &Out, calls: &Calls, agent: &mut Option<String>) {
         "tools/list" => reply(out, &id, json!({ "tools": tools() })),
         "tools/call" => {
             let name = params.get("name").and_then(Value::as_str).unwrap_or_default().to_owned();
-            if !["kite_servers", "kite_run", "kite_add_servers"].contains(&name.as_str()) {
+            if !["kite_servers", "kite_run", "kite_add_servers", "list_tunnels", "start_tunnel", "stop_tunnel"].contains(&name.as_str()) {
                 return reply_error(out, &id, -32602, &format!("unknown tool {name}"));
             }
             let args = params.get("arguments").cloned().unwrap_or(json!({}));
             let call = Arc::new(Call::default());
             let key = id.to_string();
-            calls.lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone(), call.clone());
+            {
+                let mut pending = calls.lock().unwrap_or_else(|e| e.into_inner());
+                if pending.contains_key(&key) {
+                    return reply_error(out, &id, -32600, "duplicate id");
+                }
+                pending.insert(key.clone(), call.clone());
+            }
             let (out, calls, agent) = (out.clone(), calls.clone(), agent.clone().unwrap_or_else(|| "mcp client".into()));
             std::thread::spawn(move || {
                 #[cfg(windows)]
                 call.arm(this_thread());
-                let (text, is_error) = tool(&name, &args, &agent, &call);
+                let (text, is_error) = match name.as_str() {
+                    "start_tunnel" => {
+                        let request = Start { out: &out, id: &id, key: &key, calls: &calls, call: &call };
+                        match request.run(&args, &agent) {
+                            Ok(()) => {
+                                call.done.store(true, Ordering::SeqCst);
+                                return;
+                            }
+                            Err(e) => (e, true),
+                        }
+                    }
+                    "stop_tunnel" => stop(&args, &calls),
+                    _ => tool(&name, &args, &agent, &call),
+                };
                 call.done.store(true, Ordering::SeqCst);
-                let mine = calls.lock().unwrap_or_else(|e| e.into_inner()).remove(&key).is_some();
+                let mine = remove_own(&calls, &key, &call);
                 // A cancelled request gets no answer.
                 if mine && !call.cancelled() {
                     reply(&out, &id, json!({ "content": [{ "type": "text", "text": text }], "isError": is_error }));
@@ -120,6 +203,130 @@ fn handle(msg: Value, out: &Out, calls: &Calls, agent: &mut Option<String>) {
             });
         }
         _ => reply_error(out, &id, -32601, &format!("method not found: {method}")),
+    }
+}
+
+// Request keys are JSON encodings; lease keys have a non-JSON prefix. Removing
+// by identity also protects a newly reused JSON-RPC id from an old cancelled worker.
+fn remove_own(calls: &Calls, key: &str, call: &Arc<Call>) -> bool {
+    let mut map = calls.lock().unwrap();
+    if !map.get(key).is_some_and(|c| Arc::ptr_eq(call, c)) {
+        return false;
+    }
+    map.remove(key);
+    true
+}
+
+// Keep Stop on the lease itself. A separate gateway request would have no proof
+// of ownership, and simply closing the stream could report success before teardown.
+struct Control {
+    writer: conn::Stream,
+    finished: mpsc::Receiver<bool>,
+    delivered: mpsc::Receiver<()>,
+}
+
+fn take_lease(calls: &Calls, id: &str) -> Option<Arc<Call>> {
+    let key = format!("lease:{id}");
+    let mut map = calls.lock().unwrap();
+    let state = map.get(&key)?.delivery.load(Ordering::SeqCst);
+    if matches!(state, ACKED | WRITING) { map.remove(&key) } else { None }
+}
+
+fn stop(args: &Value, calls: &Calls) -> (String, bool) {
+    let Ok(req) = serde_json::from_value::<proto::StopTunnel>(args.clone()) else {
+        return ("expected tunnel_id".into(), true);
+    };
+    let Some(lease) = take_lease(calls, &req.tunnel_id) else {
+        return ("no such tunnel in this MCP session".into(), true);
+    };
+    let Some(mut control) = lease.control.lock().unwrap().take() else {
+        return ("tunnel already ended".into(), true);
+    };
+    // The peer can read the last response byte before stdout.flush returns.
+    // Wait for that exact write outside the registry; never promote an unacked lease.
+    if control.delivered.recv_timeout(DELIVERY).is_err() {
+        broken();
+    }
+    if proto::write_frame(&mut control.writer, &Request::StopTunnel(req)).is_err() {
+        return ("tunnel connection lost".into(), true);
+    }
+    match control.finished.recv_timeout(Duration::from_secs(6)) {
+        Ok(true) => ("stopped".into(), false),
+        Ok(false) => ("tunnel connection lost".into(), true),
+        Err(_) => broken(),
+    }
+}
+
+struct Start<'a> {
+    out: &'a Out,
+    id: &'a Value,
+    key: &'a str,
+    calls: &'a Calls,
+    call: &'a Arc<Call>,
+}
+impl Start<'_> {
+    fn run(&self, args: &Value, agent: &str) -> Result<(), String> {
+        let req = serde_json::from_value(args.clone()).map_err(|e| e.to_string())?;
+        let mut conn = Conn::open_with_io(ClientKind::Mcp, agent, true).map_err(|e| e.to_string())?;
+        let call = self.call;
+        if call.cancelled() {
+            return Ok(());
+        }
+        let (finished, wait) = mpsc::channel();
+        let (notify, delivered) = mpsc::channel();
+        let writer = conn.writer().map_err(|e| e.to_string())?;
+        conn.send(&Request::StartTunnel(req)).map_err(|e| e.to_string())?;
+        *call.control.lock().unwrap() = Some(Control { writer, finished: wait, delivered });
+        if call.cancelled() {
+            return Ok(());
+        }
+        let tunnel = match loop {
+            match conn.next().map_err(|e| e.to_string())? {
+                Some(Event::Pending) => continue,
+                Some(ev) => break ev,
+                None => return Err("tunnel connection lost".into()),
+            }
+        } {
+            Event::TunnelReady { tunnel } => tunnel,
+            Event::Error { code, message } => return Err(conn::refusal(code, &message)),
+            _ => return Err("unexpected response".into()),
+        };
+        let deadline = Instant::now() + DELIVERY;
+        let lease = format!("lease:{}", tunnel.tunnel_id.as_ref().ok_or("missing tunnel id")?);
+        let result =
+            json!({"jsonrpc":"2.0","id":self.id,"result":{"content":[{"type":"text","text":json!(tunnel).to_string()}],"isError":false}});
+        let (ack, rx) = mpsc::channel();
+        {
+            let mut map = self.calls.lock().unwrap();
+            if call.cancelled() || !map.get(self.key).is_some_and(|c| Arc::ptr_eq(c, call)) {
+                return Ok(());
+            }
+            *call.wake.lock().unwrap() = Some(ack.clone());
+            map.insert(lease.clone(), call.clone());
+        }
+        let frame = Frame { deadline, line: format!("{result}\n"), delivery: Some((call.delivery.clone(), notify)), ack };
+        // Observe GUI Stop, revocation or SSH loss even while the response waits on stdout.
+        let (calls, owner) = (self.calls.clone(), call.clone());
+        std::thread::spawn(move || {
+            let stopped = matches!(conn.next(), Ok(Some(Event::TunnelStopped)));
+            drop(conn);
+            remove_own(&calls, &lease, &owner);
+            match owner.delivery.compare_exchange(QUEUED, CANCELLED, Ordering::SeqCst, Ordering::SeqCst) {
+                Ok(_) => owner.wake(false),
+                Err(WRITING) => broken(),
+                _ => {}
+            }
+            let _ = finished.send(stopped);
+        });
+        if self.out.try_send(frame).is_err() {
+            broken();
+        }
+        let delivered = rx.recv_timeout(deadline.saturating_duration_since(Instant::now())).unwrap_or_else(|_| broken());
+        if !delivered && !call.cancelled() {
+            return Err("tunnel closed before delivery".into());
+        }
+        remove_own(self.calls, self.key, call);
+        Ok(())
     }
 }
 
@@ -190,6 +397,15 @@ before they are saved, and the call waits. Codes must not be taken. Keys and pas
             },
             "annotations": { "destructiveHint": false, "openWorldHint": false },
         },
+        { "name":"list_tunnels", "description":"List saved presets and running local forwards allowed by Kite.",
+          "inputSchema":{"type":"object","additionalProperties":false,"properties":{"server_id":{"type":"string"}}} },
+        { "name":"start_tunnel", "description":"Start a temporary loopback TCP tunnel for this MCP session. Use a preset_id or provide all three endpoint fields. Local port 0 chooses a free port. Other local processes can connect.",
+          "inputSchema":{"type":"object","additionalProperties":false,"required":["server_id"],"properties":{
+              "server_id":{"type":"string"},"preset_id":{"type":"string"},"name":{"type":"string"},
+              "local_port":{"type":"integer","minimum":0,"maximum":65535},"remote_host":{"type":"string"},"remote_port":{"type":"integer","minimum":1,"maximum":65535}},
+              "oneOf":[{"required":["preset_id"]},{"required":["local_port","remote_host","remote_port"]}]} },
+        { "name":"stop_tunnel", "description":"Stop a tunnel started in this MCP session only.",
+          "inputSchema":{"type":"object","additionalProperties":false,"required":["tunnel_id"],"properties":{"tunnel_id":{"type":"string"}}} },
     ])
 }
 
@@ -207,9 +423,18 @@ struct Call {
     done: AtomicBool,
     /// Windows: the worker thread, for CancelSynchronousIo. Unix: a clone of its socket.
     lever: Mutex<Option<Lever>>,
+    delivery: Arc<AtomicU8>,
+    wake: Mutex<Option<mpsc::Sender<bool>>>,
+    control: Mutex<Option<Control>>,
 }
 
 impl Call {
+    fn wake(&self, delivered: bool) {
+        if let Some(wake) = self.wake.lock().unwrap().take() {
+            let _ = wake.send(delivered);
+        }
+    }
+
     fn cancelled(&self) -> bool {
         self.cancelled.load(Ordering::SeqCst)
     }
@@ -221,8 +446,23 @@ impl Call {
     /// Breaks the call. The worker may be between two reads when the first pull lands, so it is
     /// pulled again until the worker is done; the flag stops it before its next read.
     fn cancel(self: Arc<Self>) {
+        // An acknowledged response now belongs to the lease, not to the old request id.
+        match self.delivery.compare_exchange(QUEUED, CANCELLED, Ordering::SeqCst, Ordering::SeqCst) {
+            Err(ACKED) => return,
+            Err(WRITING) => broken(),
+            _ => {}
+        }
         self.cancelled.store(true, Ordering::SeqCst);
+        self.wake(false);
         std::thread::spawn(move || {
+            if let Some(mut control) = self.control.lock().unwrap().take() {
+                // Any subsequent frame withdraws this connection's in-flight call.
+                let stop = Request::StopTunnel(proto::StopTunnel { tunnel_id: String::new() });
+                if proto::write_frame(&mut control.writer, &stop).is_err() && !self.done.load(Ordering::SeqCst) {
+                    broken();
+                }
+                return;
+            }
             for _ in 0..250 {
                 if self.done.load(Ordering::SeqCst) {
                     break;
@@ -285,11 +525,22 @@ fn tool(name: &str, args: &Value, agent: &str, call: &Call) -> (String, bool) {
     };
     match name {
         "kite_servers" => match conn.call(&Request::Servers) {
-            Ok(Event::Servers { servers }) => (crate::servers_text(&servers), false),
+            Ok(Event::Servers { servers }) => (json!(servers).to_string(), false),
             Ok(Event::Error { code, message }) => (conn::refusal(code, &message), true),
             Ok(_) => ("unexpected answer from Kite".into(), true),
             Err(e) => failed(e, call),
         },
+        "list_tunnels" => {
+            let Ok(req) = serde_json::from_value(args.clone()) else {
+                return ("invalid list_tunnels arguments".into(), true);
+            };
+            match conn.call(&Request::ListTunnels(req)) {
+                Ok(Event::Tunnels { tunnels }) => (json!(tunnels).to_string(), false),
+                Ok(Event::Error { code, message }) => (conn::refusal(code, &message), true),
+                Err(e) => failed(e, call),
+                _ => ("unexpected response".into(), true),
+            }
+        }
         "kite_add_servers" => {
             let Some(group) = args.get("group").and_then(Value::as_str) else { return ("group is required".into(), true) };
             let Some(servers) = args.get("servers").filter(|s| s.is_array()) else { return ("servers must be an array".into(), true) };
@@ -421,6 +672,69 @@ impl Keep {
 mod tests {
     use super::*;
 
+    #[test]
+    fn delivery_only_after_flush_and_never_after_cancellation() {
+        struct Sink<'a>(&'a AtomicU8, &'a mpsc::Receiver<()>);
+        impl Write for Sink<'_> {
+            fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+                assert_eq!(self.0.load(Ordering::SeqCst), WRITING);
+                Ok(data.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                assert_eq!(self.0.load(Ordering::SeqCst), WRITING);
+                assert!(self.1.try_recv().is_err());
+                Ok(())
+            }
+        }
+        for state in [QUEUED, CANCELLED] {
+            let flag = Arc::new(AtomicU8::new(state));
+            let (notify, delivered) = mpsc::channel();
+            let (ack, result) = mpsc::channel();
+            let frame =
+                Frame { line: "response\n".into(), deadline: Instant::now() + DELIVERY, delivery: Some((flag.clone(), notify)), ack };
+            frame.write(&mut Sink(&flag, &delivered)).unwrap();
+            assert_eq!(delivered.try_recv().is_ok(), state == QUEUED);
+            assert_eq!(result.try_recv().is_ok(), state == QUEUED);
+            assert_eq!(flag.load(Ordering::SeqCst), if state == QUEUED { ACKED } else { CANCELLED });
+        }
+    }
+
+    #[test]
+    fn immediate_stop_can_claim_only_its_own_writing_or_delivered_lease_once() {
+        for state in [QUEUED, WRITING, ACKED, CANCELLED] {
+            let calls = Calls::default();
+            let call = Arc::new(Call::default());
+            call.delivery.store(state, Ordering::SeqCst);
+            calls.lock().unwrap().insert("lease:run".into(), call.clone());
+            assert!(take_lease(&Calls::default(), "run").is_none());
+            let claimed = take_lease(&calls, "run");
+            assert_eq!(claimed.is_some_and(|c| Arc::ptr_eq(&call, &c)), matches!(state, WRITING | ACKED));
+            assert!(take_lease(&calls, "run").is_none());
+        }
+    }
+
+    #[test]
+    fn expired_queued_response_never_writes_or_acknowledges() {
+        let (ack, result) = mpsc::channel();
+        let (notify, delivered) = mpsc::channel();
+        let delivery = Some((Arc::new(AtomicU8::new(QUEUED)), notify));
+        let frame = Frame { line: "response\n".into(), deadline: Instant::now(), delivery, ack };
+        let mut output = Vec::new();
+        assert_eq!(frame.write(&mut output).unwrap_err().kind(), std::io::ErrorKind::TimedOut);
+        assert!(output.is_empty());
+        assert!(result.recv().is_err());
+        assert!(delivered.recv().is_err());
+    }
+
+    #[test]
+    fn stale_request_cannot_remove_a_reused_id() {
+        let calls = Calls::default();
+        let new = Arc::new(Call::default());
+        calls.lock().unwrap().insert("1".into(), new.clone());
+        assert!(!remove_own(&calls, "1", &Arc::new(Call::default())));
+        assert!(remove_own(&calls, "1", &new));
+    }
+
     fn stream(n: usize) -> Vec<u8> {
         (0..n).map(|i| b'a' + (i % 26) as u8).collect()
     }
@@ -472,6 +786,6 @@ mod tests {
     fn tools_are_well_formed() {
         let t = tools();
         let names: Vec<_> = t.as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["kite_servers", "kite_run", "kite_add_servers"]);
+        assert_eq!(names, ["kite_servers", "kite_run", "kite_add_servers", "list_tunnels", "start_tunnel", "stop_tunnel"]);
     }
 }

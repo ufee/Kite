@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
-import { backend, type AiMode, type AiPolicy } from '../backend';
+import { backend, type AiMode, type TunnelMode, type AiPolicy } from '../backend';
 import { tr } from '../i18n';
 import { settings } from '../state/prefs';
 import { toast } from '../state/overlay';
@@ -9,7 +9,10 @@ import { copyText } from '../util/format';
 import Icon from './Icon.vue';
 
 // The "AI agents" part of the settings: on or off, and what agents may do in each group.
-const policy = reactive<AiPolicy>({ enabled: false, confirm: true, groups: {} });
+const policy = reactive<AiPolicy>({ enabled: false, confirm: true, groups: {}, tunnels: {} });
+const tunnelTab = ref(false);
+const blocked = (g: string) => ['hidden', 'list'].includes(modeOf(g));
+const always = computed(() => groupNames().some(g => !blocked(g) && policy.tunnels[g] === 'allow'));
 const loaded = ref(false);
 const cli = ref<string | null>(null);
 const MODES: [AiMode, string][] = [
@@ -25,9 +28,11 @@ const modeOf = (g: string): AiMode => policy.groups[g] ?? 'hidden';
 async function save() {
   // Hidden is the default: the file keeps only the groups that are shown.
   const groups = Object.fromEntries(Object.entries(policy.groups).filter(([, m]) => m !== 'hidden'));
-  try { await backend.aiPolicySet({ enabled: policy.enabled, confirm: policy.confirm, groups }); } catch { toast('Не удалось сохранить настройки агентов', 'bad'); }
+  const tunnels = Object.fromEntries(Object.entries(policy.tunnels).filter(([g, m]) => !blocked(g) && m !== 'deny'));
+  try { await backend.aiPolicySet({ enabled: policy.enabled, confirm: policy.confirm, groups, tunnels }); } catch { toast('Не удалось сохранить настройки агентов', 'bad'); }
 }
-function setMode(g: string, m: AiMode) { policy.groups[g] = m; void save(); }
+function setMode(g: string, m: AiMode) { policy.groups[g] = m; if (blocked(g)) delete policy.tunnels[g]; void save(); }
+function setTunnel(g: string, m: TunnelMode) { policy.tunnels[g] = m; void save(); }
 // Groups where commands run without the dialog: trusted ones, and the asking ones while confirming is off.
 const trusted = computed(() => groupNames().some(g => modeOf(g) === 'trusted' || (!policy.confirm && modeOf(g).startsWith('ask'))));
 const quote = (p: string) => (/[\s"']/.test(p) ? `"${p}"` : p);
@@ -70,6 +75,21 @@ async function copy(cmd: string) { await copyText(cmd); toast('Скопиров�
     </div>
     <template v-if="policy.enabled">
       <div v-if="!settings.strictHost" class="note bad" style="margin-top:12px"><Icon n="warn" /><div style="font-size:12px">{{ tr('Проверка ключей хостов выключена: команды агентов отклоняются.') }}</div></div>
+      <div class="seg" style="margin-top:12px"><button :class="{ on: !tunnelTab }" @click="tunnelTab = false">{{ tr('Команды и серверы') }}</button><button :class="{ on: tunnelTab }" @click="tunnelTab = true">{{ tr('Туннели') }}</button></div>
+      <template v-if="tunnelTab">
+        <p class="hint">{{ tr('По умолчанию туннели запрещены. Разрешения на команды не действуют на туннели.') }}</p>
+        <div class="set-grid" style="margin-top:12px">
+          <template v-for="g in groupNames()" :key="g">
+            <span class="muted ell" :title="g">{{ g || tr('Без группы') }}</span>
+            <select class="fld" :aria-label="g" :disabled="blocked(g)" :value="blocked(g) ? 'deny' : policy.tunnels[g] ?? 'deny'" @change="setTunnel(g, ($event.target as HTMLSelectElement).value as TunnelMode)">
+              <option value="deny">{{ tr('Запрещено') }}</option><option value="ask">{{ tr('Спрашивать') }}</option><option value="allow">{{ tr('Всегда разрешать') }}</option>
+            </select>
+          </template>
+        </div>
+        <p class="hint">{{ tr('В группах «Скрыта» и «Только список» открыть туннель нельзя.') }}</p>
+        <div v-if="always" class="note bad" style="font-size:12px"><Icon n="warn" /><span>{{ tr('Без подтверждения агент сможет открыть доступ к любому адресу и порту, доступному с SSH-сервера.') }}</span></div>
+      </template>
+      <template v-else>
       <div style="display:flex;flex-direction:column;gap:10px;margin-top:12px">
         <label class="chk"><input v-model="policy.confirm" type="checkbox" class="cb" @change="save">{{ tr('Спрашивать подтверждение') }}</label>
         <div class="faint" style="font-size:12px;margin:-6px 0 0 24px">{{ tr('Выключено — в группах «Спрашивать» агент сам выполняет команды и добавляет серверы.') }}</div>
@@ -84,6 +104,7 @@ async function copy(cmd: string) { await copyText(cmd); toast('Скопиров�
       </div>
       <div v-if="!groupNames().length" class="faint" style="font-size:12px;margin-top:8px">{{ tr('Групп пока нет: агенты увидят серверы, когда появятся группы.') }}</div>
       <div v-if="trusted" class="note bad" style="margin-top:12px"><Icon n="warn" /><div style="font-size:12px">{{ tr('Без подтверждения агент выполняет любые команды сам. Открывайте так только серверы, где ошибка агента не страшна.') }}</div></div>
+      </template>
       <div v-if="setup.length" style="display:flex;flex-direction:column;gap:8px;margin-top:14px">
         <div class="ai-setup">
           <span class="lbl" style="margin:0;width:130px;flex:none">{{ tr('Подключить агента') }}</span>
@@ -104,5 +125,7 @@ async function copy(cmd: string) { await copyText(cmd); toast('Скопиров�
 </template>
 
 <style scoped>
+.hint { margin: 12px 0; }
+.fld:disabled { opacity: 1; cursor: default; color: var(--tx); -webkit-text-fill-color: currentColor; background-image: none; }
 .ai-setup { display: flex; align-items: center; gap: 8px; min-width: 0; }
 </style>

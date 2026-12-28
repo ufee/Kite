@@ -13,11 +13,14 @@ import FileDlg from './dialogs/FileDlg.vue';
 import KeysDlg from './dialogs/KeysDlg.vue';
 import PassphraseDlg from './dialogs/PassphraseDlg.vue';
 import NameDlg from './dialogs/NameDlg.vue';
+import TunnelsDlg from './dialogs/TunnelsDlg.vue';
+import TunnelFormDlg from './dialogs/TunnelFormDlg.vue';
 import AiAskDlg from './dialogs/AiAskDlg.vue';
 
 // A click on the backdrop closes only the dialogs that hold nothing to lose.
-const LIGHT = ['confirm', 'keys', 'chmod', 'settings', 'dest', 'file', 'name'];
+const LIGHT = ['tunnels', 'confirm', 'keys', 'chmod', 'settings', 'dest', 'file', 'name'];
 const VIEWS = {
+  tunnels: TunnelsDlg, tunnelForm: TunnelFormDlg,
   confirm: ConfirmDlg, conflict: ConflictDlg, hostkey: HostKeyDlg, server: ServerDlg, import: ImportDlg, chmod: ChmodDlg,
   settings: SettingsDlg, dest: DestDlg, file: FileDlg, keys: KeysDlg, passphrase: PassphraseDlg, name: NameDlg, agent: AiAskDlg,
 };

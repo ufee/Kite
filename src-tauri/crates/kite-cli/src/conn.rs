@@ -119,18 +119,25 @@ pub struct Conn {
     pub stream: Stream,
     /// Kite's version from its hello.
     pub version: String,
+    tunnels: bool,
 }
 
 impl Conn {
     /// Opens the channel of the Kite next to this executable and says hello.
     pub fn open(client: ClientKind, agent: &str) -> Result<Self, Fail> {
+        Self::open_with_io(client, agent, client == ClientKind::Cli)
+    }
+
+    /// A tunnel lease reads terminal events while Stop writes on the same connection.
+    pub fn open_with_io(client: ClientKind, agent: &str, duplex: bool) -> Result<Self, Fail> {
         let dir = proto::data_dir().ok_or(Fail::NotRunning)?;
         let path = proto::endpoint(&dir)?;
-        let stream = connect(&path, client == ClientKind::Cli)?;
-        let mut c = Conn { stream, version: String::new() };
+        let stream = connect(&path, duplex)?;
+        let mut c = Conn { stream, version: String::new(), tunnels: false };
         c.send(&Request::Hello { proto: proto::PROTO, client, agent: agent.to_owned() })?;
         match c.next()? {
-            Some(Event::Hello { version, .. }) => {
+            Some(Event::Hello { version, tunnels, .. }) => {
+                c.tunnels = tunnels;
                 c.version = version;
                 Ok(c)
             }
@@ -145,6 +152,9 @@ impl Conn {
     }
 
     pub fn send(&mut self, r: &Request) -> io::Result<()> {
+        if !self.tunnels && matches!(r, Request::StartTunnel(_) | Request::ListTunnels(_) | Request::StopTunnel(_)) {
+            return Err(io::Error::other("update Kite to use local tunnels"));
+        }
         proto::write_frame(&mut self.stream, r)
     }
 
@@ -155,6 +165,10 @@ impl Conn {
 
     /// One request, one answer (servers, groups, add).
     pub fn call(mut self, r: &Request) -> Result<Event, Fail> {
+        self.request(r)
+    }
+
+    pub fn request(&mut self, r: &Request) -> Result<Event, Fail> {
         self.send(r)?;
         loop {
             match self.next()? {

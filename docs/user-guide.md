@@ -49,6 +49,14 @@ Right-click a group to add a server, collapse or expand it, rename it (an existi
 
 Many servers at once? Import them from a file, see [servers.json](servers-json.md).
 
+### Local tunnels
+
+Right-click a server → **Tunnels** → **Add tunnel**. Choose a name and a TCP destination **as seen by the final SSH server**. For example, `127.0.0.1:5432` means PostgreSQL on that server, not on a jump host. The SSH server must allow forwarding. Local address is always `127.0.0.1`; other programs on this computer can use the port. No LAN, remote or dynamic forwarding.
+
+Select **Start**, then click the active address to copy it. Local port `0` chooses a free port on each start; the saved value remains `0`. A running listener does not guarantee that the service accepts connections. A failed client is reported separately. Hover or focus the ring to stop. Stop before editing. The status bar opens all tunnels, including temporary agent runs.
+
+Auto-start runs once when you explicitly connect as the default user, not on session restore or an agent request. Closing a pane or hiding Kite in the tray keeps tunnels alive. Disconnecting the server, changing its route or quitting closes them. A lost SSH connection requires a new start. Tunnels are local settings, not part of portable server exports. Back up `servers.json` before downgrading: older builds can drop these fields on save.
+
 ## File panes
 
 Each pane shows **This PC** or a server. Click a server to open it in the focused pane, **Ctrl + click** to open it in the other one. **Tab** moves focus between panes.

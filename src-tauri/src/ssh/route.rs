@@ -59,8 +59,18 @@ impl Ssh {
     /// The new channel owns a sender to its parent, so dropping the last stream unwinds the
     /// entire private chain, including on cancellation. No pooled or visible jump sessions.
     pub(super) async fn handshake(self: &Arc<Self>, t: &Target, method: &Method, mode: HostMode) -> Result<(Shaken, Vec<Hop>)> {
+        self.handshake_route(t, method, mode, self.jumps(t).await?).await
+    }
+
+    /// A tunnel uses the exact cards shown for approval, not a second resolution after the dialog.
+    pub(super) async fn handshake_route(
+        self: &Arc<Self>,
+        t: &Target,
+        method: &Method,
+        mode: HostMode,
+        hops: Vec<Server>,
+    ) -> Result<(Shaken, Vec<Hop>)> {
         let mut via = None;
-        let hops = self.jumps(t).await?;
         let route: Vec<_> = hops.iter().map(Hop::from).collect();
         // A queued request may have been created before a direct card gained a jump.
         if !t.draft && !self.app.state::<Arc<Store>>().route_matches(&t.server, &t.host, t.port, &route) {
@@ -71,6 +81,7 @@ impl Ssh {
             let mut hop = Self::target(&server, &server.default_user);
             // Prompts show the hop's code and address but belong to the destination for cancellation.
             hop.server.clone_from(&t.server);
+            hop.tunnel.clone_from(&t.tunnel);
             self.log.ok(&t.code, "SSH", msg!("Промежуточный сервер: {server}", server = server.code));
             let step = async {
                 let auth = Self::method_for(&server, &server.default_user).await?;

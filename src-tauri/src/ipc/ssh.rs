@@ -22,12 +22,28 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'sta
 }
 
 #[tauri::command]
-pub async fn ssh_connect(ssh: SshState<'_>, server: Server, user: String) -> Result<()> {
-    ssh.connect(&server, &user).await.map(|_| ())
+pub async fn ssh_connect(
+    ssh: SshState<'_>,
+    tunnels: super::Tunnels<'_>,
+    server: Server,
+    user: String,
+    interactive: Option<bool>,
+) -> Result<()> {
+    let generation = if interactive == Some(true) { Some(tunnels.begin_interactive(&server.id).ok_or(Error::Cancelled)?) } else { None };
+    let session = ssh.connect(&server, &user).await?;
+    if let Some(token) = generation
+        && let Some(epoch) = ssh.generation(&server.id, &user, &session)
+    {
+        tunnels.interactive(&server.id, &user, token, epoch);
+    }
+    Ok(())
 }
 
 #[tauri::command]
-pub async fn ssh_disconnect(ssh: SshState<'_>, server: String, user: Option<String>) -> Result<()> {
+pub async fn ssh_disconnect(ssh: SshState<'_>, tunnels: super::Tunnels<'_>, server: String, user: Option<String>) -> Result<()> {
+    if user.is_none() {
+        return tunnels.disconnect(Some(&server)).await;
+    }
     ssh.disconnect(&server, user.as_deref()).await;
     Ok(())
 }
@@ -69,8 +85,8 @@ pub async fn hostkey_forget(ssh: SshState<'_>, host: String, port: u16) -> Resul
 }
 
 #[tauri::command]
-pub fn set_strict_host(ssh: SshState<'_>, on: bool) {
-    ssh.set_strict(on);
+pub fn set_strict_host(tunnels: super::Tunnels<'_>, on: bool) {
+    tunnels.strict(on);
 }
 
 #[derive(Serialize)]
