@@ -20,9 +20,9 @@ mod ssh;
 mod store;
 mod term;
 mod transfer;
-mod tunnel;
 #[cfg(windows)]
 mod tray;
+mod tunnel;
 mod update;
 mod webview;
 
@@ -221,7 +221,10 @@ pub(crate) fn before_exit<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     if let Some(t) = app.try_state::<Arc<tunnel::TunnelManager>>() {
         let manager = t.inner().clone();
         let (tx, rx) = std::sync::mpsc::channel();
-        tauri::async_runtime::spawn(async move { manager.disconnect(None).await; let _ = tx.send(()); });
+        tauri::async_runtime::spawn(async move {
+            let _ = manager.disconnect(None).await;
+            let _ = tx.send(());
+        });
         let _ = rx.recv_timeout(std::time::Duration::from_secs(6));
     }
     // The queue is saved at most every 2 s: what changed since must not be lost on closing.

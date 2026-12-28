@@ -64,7 +64,11 @@ impl Ssh {
 
     /// A tunnel uses the exact cards shown for approval, not a second resolution after the dialog.
     pub(super) async fn handshake_route(
-        self: &Arc<Self>, t: &Target, method: &Method, mode: HostMode, hops: Vec<Server>,
+        self: &Arc<Self>,
+        t: &Target,
+        method: &Method,
+        mode: HostMode,
+        hops: Vec<Server>,
     ) -> Result<(Shaken, Vec<Hop>)> {
         let mut via = None;
         let route: Vec<_> = hops.iter().map(Hop::from).collect();

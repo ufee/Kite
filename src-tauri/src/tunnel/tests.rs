@@ -52,16 +52,23 @@ fn no_revival_after_route_user_preset_or_policy_change() {
 #[test]
 fn auto_start_once_per_interactive_connection_not_per_panel() {
     let mut r = fixture();
-    assert!(r.auto_start("db", "other").is_empty());
-    let mut starts = r.auto_start("db", "deploy");
+    let token = r.begin_interactive("db").unwrap();
+    assert!(r.auto_start("db", "other", token.clone()).is_empty());
+    let mut starts = r.auto_start("db", "deploy", token.clone());
     assert_eq!(starts.len(), 1);
     assert!(request(&mut r).is_err());
     let first = starts.pop().unwrap();
     first.stop.cancel();
     r.entries.remove(&first.plan.status.id);
-    assert!(r.auto_start("db", "deploy").is_empty());
-    r.interactive.remove("db");
-    let next = r.auto_start("db", "deploy").pop().unwrap();
+    assert!(r.auto_start("db", "deploy", token.clone()).is_empty());
+    r.invalidate(&HashSet::from(["db".into()]));
+    assert!(r.auto_start("db", "deploy", token).is_empty(), "late login after disconnect");
+    r.disconnecting.insert("db".into());
+    assert!(r.begin_interactive("db").is_none());
+    assert!(request(&mut r).is_err());
+    r.disconnecting.remove("db");
+    let token = r.begin_interactive("db").unwrap();
+    let next = r.auto_start("db", "deploy", token.clone()).pop().unwrap();
     assert_ne!(first.plan.status.id, next.plan.status.id);
     assert_ne!(next.plan.status.id, "sql");
 }
@@ -69,9 +76,10 @@ fn auto_start_once_per_interactive_connection_not_per_panel() {
 #[test]
 fn unsafe_preset_and_hidden_server_do_not_reserve_or_dial() {
     let mut r = fixture();
+    let token = r.begin_interactive("db").unwrap();
     r.cfg.servers[1].tunnels[0].local_host = "0.0.0.0".into();
     assert!(request(&mut r).is_err());
-    assert!(r.auto_start("db", "deploy").is_empty());
+    assert!(r.auto_start("db", "deploy", token.clone()).is_empty());
     assert!(r.entries.is_empty());
     let mut r = fixture();
     r.strict = None;
@@ -82,4 +90,56 @@ fn unsafe_preset_and_hidden_server_do_not_reserve_or_dial() {
     r.policy.groups.clear();
     assert!(request(&mut r).is_err());
     assert!(r.entries.is_empty());
+}
+
+#[test]
+fn isolated_shutdown_never_detaches_a_blocking_os_call() {
+    use std::sync::mpsc;
+    let (ready, started) = mpsc::channel();
+    let (release, blocked) = mpsc::channel();
+    let (done, finished) = mpsc::channel();
+    let stop = CancellationToken::new();
+    let token = stop.clone();
+    let worker = std::thread::spawn(move || {
+        forward::isolated(&token, async move {
+            tokio::task::spawn_blocking(move || {
+                ready.send(()).unwrap();
+                blocked.recv_timeout(Duration::from_secs(5)).unwrap();
+            })
+            .await
+            .unwrap();
+            Ok(())
+        })
+        .unwrap();
+        done.send(()).unwrap();
+    });
+    started.recv_timeout(Duration::from_secs(5)).unwrap();
+    stop.cancel();
+    assert_eq!(finished.recv_timeout(Duration::from_millis(100)), Err(mpsc::RecvTimeoutError::Timeout));
+    release.send(()).unwrap();
+    finished.recv_timeout(Duration::from_secs(5)).unwrap();
+    worker.join().unwrap();
+}
+
+#[test]
+fn late_login_cannot_start_after_parent_disconnect_or_route_change() {
+    for disconnect in [true, false] {
+        let mut r = fixture();
+        let token = r.begin_interactive("db").unwrap();
+        if disconnect {
+            r.disconnecting.insert("jump".into());
+            r.invalidate(&HashSet::from(["jump".into()]));
+            assert!(r.begin_interactive("db").is_none());
+            r.disconnecting.clear();
+        } else {
+            let original = r.cfg.clone();
+            let mut cfg = original.clone();
+            cfg.servers[0].port += 1;
+            r.apply(cfg);
+            r.apply(original);
+        }
+        let next = r.begin_interactive("db").unwrap();
+        assert!(r.auto_start("db", "deploy", token).is_empty());
+        assert_eq!(r.auto_start("db", "deploy", next).len(), 1);
+    }
 }

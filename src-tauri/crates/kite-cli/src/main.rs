@@ -71,7 +71,7 @@ fn main() -> ExitCode {
         return ExitCode::from(code::USAGE);
     };
     match cmd.as_str() {
-        "tunnel" => tunnel(&agent,args),
+        "tunnel" => tunnel(&agent, args),
         "servers" => list(&agent, args.iter().any(|a| a == "--json"), false),
         "groups" => list(&agent, args.iter().any(|a| a == "--json"), true),
         "run" => run(&agent, args),
@@ -93,40 +93,53 @@ fn main() -> ExitCode {
 }
 
 fn tunnel(agent: &str, mut args: Vec<String>) -> ExitCode {
-    if args.is_empty() { return usage("tunnel needs list, start or stop"); }
+    if args.is_empty() {
+        return usage("tunnel needs list, start or stop");
+    }
     let cmd = args.remove(0);
     let request = match cmd.as_str() {
-        "list" => Request::ListTunnels(proto::ListTunnels { server_id:take_opt(&mut args,"--id") }),
-        "stop" if args.len()==1 => Request::StopTunnel(proto::StopTunnel { tunnel_id:args.remove(0) }),
+        "list" => Request::ListTunnels(proto::ListTunnels { server_id: take_opt(&mut args, "--id") }),
+        "stop" if args.len() == 1 => Request::StopTunnel(proto::StopTunnel { tunnel_id: args.remove(0) }),
         "start" => {
-            let Some(server_id) = take_opt(&mut args,"--id") else { return usage("tunnel start needs --id"); };
-            let mut r = proto::StartTunnel { server_id, preset_id:take_opt(&mut args,"--preset"),..Default::default() };
+            let Some(server_id) = take_opt(&mut args, "--id") else {
+                return usage("tunnel start needs --id");
+            };
+            let mut r = proto::StartTunnel { server_id, preset_id: take_opt(&mut args, "--preset"), ..Default::default() };
             if r.preset_id.is_none() {
-                r.local_port=take_opt(&mut args,"--local-port").and_then(|v|v.parse().ok());
-                r.remote_host=take_opt(&mut args,"--remote-host");
-                r.remote_port=take_opt(&mut args,"--remote-port").and_then(|v|v.parse().ok());
-                r.name=take_opt(&mut args,"--name");
-                if r.local_port.is_none() || r.remote_host.is_none() || r.remote_port.is_none_or(|v| v==0) { return usage("expected --preset or --local-port, --remote-host, --remote-port"); }
+                r.local_port = take_opt(&mut args, "--local-port").and_then(|v| v.parse().ok());
+                r.remote_host = take_opt(&mut args, "--remote-host");
+                r.remote_port = take_opt(&mut args, "--remote-port").and_then(|v| v.parse().ok());
+                r.name = take_opt(&mut args, "--name");
+                if r.local_port.is_none() || r.remote_host.is_none() || r.remote_port.is_none_or(|v| v == 0) {
+                    return usage("expected --preset or --local-port, --remote-host, --remote-port");
+                }
             }
             Request::StartTunnel(r)
         }
         _ => return usage("expected tunnel list, start or stop <tunnel-id>"),
     };
-    if !args.is_empty() { return usage("unexpected tunnel arguments"); }
-    let mut c = match Conn::open(ClientKind::Cli,agent) { Ok(c) => c, Err(e)=> return fail(&e) };
+    if !args.is_empty() {
+        return usage("unexpected tunnel arguments");
+    }
+    let mut c = match Conn::open(ClientKind::Cli, agent) {
+        Ok(c) => c,
+        Err(e) => return fail(&e),
+    };
     match c.request(&request) {
         Ok(Event::Tunnels { tunnels }) => print_json(&tunnels),
         Ok(Event::TunnelStopped) => ExitCode::SUCCESS,
         Ok(Event::TunnelReady { tunnel }) => {
-            let mut out=std::io::stdout();
-            if writeln!(out,"{}",serde_json::json!(tunnel)).and_then(|_|out.flush()).is_err() { return code::FAILED.into(); }
+            let mut out = std::io::stdout();
+            if writeln!(out, "{}", serde_json::json!(tunnel)).and_then(|_| out.flush()).is_err() {
+                return code::FAILED.into();
+            }
             match c.next() {
                 Ok(Some(Event::TunnelStopped)) => ExitCode::SUCCESS,
-                Ok(Some(Event::Error {code,message})) => refused(code,&message),
+                Ok(Some(Event::Error { code, message })) => refused(code, &message),
                 _ => code::FAILED.into(),
             }
         }
-        Ok(Event::Error { code,message }) => refused(code,&message),
+        Ok(Event::Error { code, message }) => refused(code, &message),
         Ok(_) => code::FAILED.into(),
         Err(e) => fail(&e),
     }

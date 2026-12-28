@@ -36,35 +36,66 @@ const CANCELLED: u8 = 3;
 struct Frame {
     line: String,
     deadline: Instant,
-    delivery: Option<Arc<AtomicU8>>,
+    delivery: Option<(Arc<AtomicU8>, mpsc::Sender<()>)>,
     ack: mpsc::Sender<bool>,
 }
 type Out = mpsc::SyncSender<Frame>;
 type Calls = Arc<Mutex<HashMap<String, Arc<Call>>>>;
 
-fn broken() -> ! { std::process::exit(5) }
+fn broken() -> ! {
+    std::process::exit(5)
+}
+
+impl Frame {
+    fn write(self, stdout: &mut impl Write) -> std::io::Result<()> {
+        if let Some((state, _)) = &self.delivery
+            && state.compare_exchange(QUEUED, WRITING, Ordering::SeqCst, Ordering::SeqCst).is_err()
+        {
+            return Ok(());
+        }
+        if Instant::now() >= self.deadline {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        stdout.write_all(self.line.as_bytes())?;
+        stdout.flush()?;
+        if Instant::now() >= self.deadline {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        if let Some((state, notify)) = self.delivery {
+            state.store(ACKED, Ordering::SeqCst);
+            let _ = notify.send(());
+        }
+        let _ = self.ack.send(true);
+        Ok(())
+    }
+}
 
 fn writer() -> Out {
-    let (tx,rx) = mpsc::sync_channel::<Frame>(32);
+    let (tx, rx) = mpsc::sync_channel::<Frame>(32);
     std::thread::spawn(move || {
         let mut stdout = std::io::stdout().lock();
         for frame in rx {
-            if let Some(state) = &frame.delivery && state.compare_exchange(QUEUED,WRITING,Ordering::SeqCst,Ordering::SeqCst).is_err() { continue; }
-            if Instant::now() >= frame.deadline || stdout.write_all(frame.line.as_bytes()).and_then(|_|stdout.flush()).is_err() || Instant::now() >= frame.deadline { broken(); }
-            if let Some(state) = &frame.delivery { state.store(ACKED,Ordering::SeqCst); }
-            let _ = frame.ack.send(true);
+            if frame.write(&mut stdout).is_err() {
+                broken();
+            }
         }
     });
     tx
 }
 
 fn send(out: &Out, msg: &Value) {
-    let deadline = Instant::now()+DELIVERY;
-    let (ack,rx) = mpsc::channel();
-    let frame = Frame { line:format!("{msg}\n"), deadline, delivery:None, ack };
-    if out.try_send(frame).is_err() { broken(); }
+    let deadline = Instant::now() + DELIVERY;
+    let (ack, rx) = mpsc::channel();
+    let frame = Frame { line: format!("{msg}\n"), deadline, delivery: None, ack };
+    if out.try_send(frame).is_err() {
+        broken();
+    }
     // Even non-tunnel responses can stall a transport which already owns tunnels.
-    std::thread::spawn(move || { if rx.recv_timeout(deadline.saturating_duration_since(Instant::now())).is_err() { broken(); } });
+    std::thread::spawn(move || {
+        if rx.recv_timeout(deadline.saturating_duration_since(Instant::now())).is_err() {
+            broken();
+        }
+    });
 }
 
 fn reply(out: &Out, id: &Value, result: Value) {
@@ -140,8 +171,10 @@ fn handle(msg: Value, out: &Out, calls: &Calls, agent: &mut Option<String>) {
             let key = id.to_string();
             {
                 let mut pending = calls.lock().unwrap_or_else(|e| e.into_inner());
-                if pending.contains_key(&key) { return reply_error(out,&id,-32600,"duplicate id"); }
-                pending.insert(key.clone(),call.clone());
+                if pending.contains_key(&key) {
+                    return reply_error(out, &id, -32600, "duplicate id");
+                }
+                pending.insert(key.clone(), call.clone());
             }
             let (out, calls, agent) = (out.clone(), calls.clone(), agent.clone().unwrap_or_else(|| "mcp client".into()));
             std::thread::spawn(move || {
@@ -149,17 +182,20 @@ fn handle(msg: Value, out: &Out, calls: &Calls, agent: &mut Option<String>) {
                 call.arm(this_thread());
                 let (text, is_error) = match name.as_str() {
                     "start_tunnel" => {
-                        let request = Start { out:&out, id:&id, key:&key, calls:&calls, call:&call };
-                        match request.run(&args,&agent) {
-                            Ok(()) => { call.done.store(true,Ordering::SeqCst); return; }
-                            Err(e) => (e,true),
+                        let request = Start { out: &out, id: &id, key: &key, calls: &calls, call: &call };
+                        match request.run(&args, &agent) {
+                            Ok(()) => {
+                                call.done.store(true, Ordering::SeqCst);
+                                return;
+                            }
+                            Err(e) => (e, true),
                         }
                     }
-                    "stop_tunnel" => stop(&args,&calls),
-                    _ => tool(&name,&args,&agent,&call),
+                    "stop_tunnel" => stop(&args, &calls),
+                    _ => tool(&name, &args, &agent, &call),
                 };
                 call.done.store(true, Ordering::SeqCst);
-                let mine = remove_own(&calls,&key,&call);
+                let mine = remove_own(&calls, &key, &call);
                 // A cancelled request gets no answer.
                 if mine && !call.cancelled() {
                     reply(&out, &id, json!({ "content": [{ "type": "text", "text": text }], "isError": is_error }));
@@ -172,9 +208,11 @@ fn handle(msg: Value, out: &Out, calls: &Calls, agent: &mut Option<String>) {
 
 // Request keys are JSON encodings; lease keys have a non-JSON prefix. Removing
 // by identity also protects a newly reused JSON-RPC id from an old cancelled worker.
-fn remove_own(calls:&Calls,key:&str,call:&Arc<Call>) -> bool {
+fn remove_own(calls: &Calls, key: &str, call: &Arc<Call>) -> bool {
     let mut map = calls.lock().unwrap();
-    if !map.get(key).is_some_and(|c| Arc::ptr_eq(call,c)) { return false; }
+    if !map.get(key).is_some_and(|c| Arc::ptr_eq(call, c)) {
+        return false;
+    }
     map.remove(key);
     true
 }
@@ -184,20 +222,34 @@ fn remove_own(calls:&Calls,key:&str,call:&Arc<Call>) -> bool {
 struct Control {
     writer: conn::Stream,
     finished: mpsc::Receiver<bool>,
+    delivered: mpsc::Receiver<()>,
 }
 
-fn stop(args:&Value,calls:&Calls) -> (String,bool) {
-    let Ok(req) = serde_json::from_value::<proto::StopTunnel>(args.clone()) else { return ("expected tunnel_id".into(),true); };
-    let key = format!("lease:{}",req.tunnel_id);
-    let control = {
-        let mut map = calls.lock().unwrap();
-        if !map.get(&key).is_some_and(|c| c.delivery.load(Ordering::SeqCst) == ACKED) {
-            return ("no such tunnel in this MCP session".into(), true);
-        }
-        map.remove(&key).unwrap().control.lock().unwrap().take()
+fn take_lease(calls: &Calls, id: &str) -> Option<Arc<Call>> {
+    let key = format!("lease:{id}");
+    let mut map = calls.lock().unwrap();
+    let state = map.get(&key)?.delivery.load(Ordering::SeqCst);
+    if matches!(state, ACKED | WRITING) { map.remove(&key) } else { None }
+}
+
+fn stop(args: &Value, calls: &Calls) -> (String, bool) {
+    let Ok(req) = serde_json::from_value::<proto::StopTunnel>(args.clone()) else {
+        return ("expected tunnel_id".into(), true);
     };
-    let Some(mut control) = control else { return ("tunnel already ended".into(), true); };
-    if proto::write_frame(&mut control.writer, &Request::StopTunnel(req)).is_err() { broken(); }
+    let Some(lease) = take_lease(calls, &req.tunnel_id) else {
+        return ("no such tunnel in this MCP session".into(), true);
+    };
+    let Some(mut control) = lease.control.lock().unwrap().take() else {
+        return ("tunnel already ended".into(), true);
+    };
+    // The peer can read the last response byte before stdout.flush returns.
+    // Wait for that exact write outside the registry; never promote an unacked lease.
+    if control.delivered.recv_timeout(DELIVERY).is_err() {
+        broken();
+    }
+    if proto::write_frame(&mut control.writer, &Request::StopTunnel(req)).is_err() {
+        return ("tunnel connection lost".into(), true);
+    }
     match control.finished.recv_timeout(Duration::from_secs(6)) {
         Ok(true) => ("stopped".into(), false),
         Ok(false) => ("tunnel connection lost".into(), true),
@@ -213,55 +265,67 @@ struct Start<'a> {
     call: &'a Arc<Call>,
 }
 impl Start<'_> {
-    fn run(&self,args:&Value,agent:&str) -> Result<(),String> {
+    fn run(&self, args: &Value, agent: &str) -> Result<(), String> {
         let req = serde_json::from_value(args.clone()).map_err(|e| e.to_string())?;
         let mut conn = Conn::open_with_io(ClientKind::Mcp, agent, true).map_err(|e| e.to_string())?;
         let call = self.call;
-        if call.cancelled() { return Ok(()); }
+        if call.cancelled() {
+            return Ok(());
+        }
         let (finished, wait) = mpsc::channel();
-        let writer = conn.writer().map_err(|e|e.to_string())?;
-        conn.send(&Request::StartTunnel(req)).map_err(|e|e.to_string())?;
-        *call.control.lock().unwrap() = Some(Control { writer, finished: wait });
-        if call.cancelled() { return Ok(()); }
+        let (notify, delivered) = mpsc::channel();
+        let writer = conn.writer().map_err(|e| e.to_string())?;
+        conn.send(&Request::StartTunnel(req)).map_err(|e| e.to_string())?;
+        *call.control.lock().unwrap() = Some(Control { writer, finished: wait, delivered });
+        if call.cancelled() {
+            return Ok(());
+        }
         let tunnel = match loop {
-            match conn.next().map_err(|e|e.to_string())? {
+            match conn.next().map_err(|e| e.to_string())? {
                 Some(Event::Pending) => continue,
                 Some(ev) => break ev,
                 None => return Err("tunnel connection lost".into()),
             }
         } {
-            Event::TunnelReady {tunnel} => tunnel,
-            Event::Error {code,message} => return Err(conn::refusal(code,&message)),
+            Event::TunnelReady { tunnel } => tunnel,
+            Event::Error { code, message } => return Err(conn::refusal(code, &message)),
             _ => return Err("unexpected response".into()),
         };
-        let deadline = Instant::now()+DELIVERY;
-        let lease = format!("lease:{}",tunnel.tunnel_id.as_ref().ok_or("missing tunnel id")?);
-        let result = json!({"jsonrpc":"2.0","id":self.id,"result":{"content":[{"type":"text","text":json!(tunnel).to_string()}],"isError":false}});
-        let (ack,rx) = mpsc::channel();
+        let deadline = Instant::now() + DELIVERY;
+        let lease = format!("lease:{}", tunnel.tunnel_id.as_ref().ok_or("missing tunnel id")?);
+        let result =
+            json!({"jsonrpc":"2.0","id":self.id,"result":{"content":[{"type":"text","text":json!(tunnel).to_string()}],"isError":false}});
+        let (ack, rx) = mpsc::channel();
         {
             let mut map = self.calls.lock().unwrap();
-            if call.cancelled() || !map.get(self.key).is_some_and(|c|Arc::ptr_eq(c,call)) { return Ok(()); }
+            if call.cancelled() || !map.get(self.key).is_some_and(|c| Arc::ptr_eq(c, call)) {
+                return Ok(());
+            }
             *call.wake.lock().unwrap() = Some(ack.clone());
-            map.insert(lease.clone(),call.clone());
+            map.insert(lease.clone(), call.clone());
         }
-        let frame = Frame {deadline,line:format!("{result}\n"),delivery:Some(call.delivery.clone()),ack};
+        let frame = Frame { deadline, line: format!("{result}\n"), delivery: Some((call.delivery.clone(), notify)), ack };
         // Observe GUI Stop, revocation or SSH loss even while the response waits on stdout.
-        let (calls,owner) = (self.calls.clone(),call.clone());
+        let (calls, owner) = (self.calls.clone(), call.clone());
         std::thread::spawn(move || {
             let stopped = matches!(conn.next(), Ok(Some(Event::TunnelStopped)));
             drop(conn);
-            remove_own(&calls,&lease,&owner);
-            match owner.delivery.compare_exchange(QUEUED,CANCELLED,Ordering::SeqCst,Ordering::SeqCst) {
+            remove_own(&calls, &lease, &owner);
+            match owner.delivery.compare_exchange(QUEUED, CANCELLED, Ordering::SeqCst, Ordering::SeqCst) {
                 Ok(_) => owner.wake(false),
                 Err(WRITING) => broken(),
                 _ => {}
             }
             let _ = finished.send(stopped);
         });
-        if self.out.try_send(frame).is_err() { broken(); }
-        let delivered = rx.recv_timeout(deadline.saturating_duration_since(Instant::now())).unwrap_or_else(|_|broken());
-        if !delivered && !call.cancelled() { return Err("tunnel closed before delivery".into()); }
-        remove_own(self.calls,self.key,call);
+        if self.out.try_send(frame).is_err() {
+            broken();
+        }
+        let delivered = rx.recv_timeout(deadline.saturating_duration_since(Instant::now())).unwrap_or_else(|_| broken());
+        if !delivered && !call.cancelled() {
+            return Err("tunnel closed before delivery".into());
+        }
+        remove_own(self.calls, self.key, call);
         Ok(())
     }
 }
@@ -366,7 +430,9 @@ struct Call {
 
 impl Call {
     fn wake(&self, delivered: bool) {
-        if let Some(wake) = self.wake.lock().unwrap().take() { let _ = wake.send(delivered); }
+        if let Some(wake) = self.wake.lock().unwrap().take() {
+            let _ = wake.send(delivered);
+        }
     }
 
     fn cancelled(&self) -> bool {
@@ -381,7 +447,7 @@ impl Call {
     /// pulled again until the worker is done; the flag stops it before its next read.
     fn cancel(self: Arc<Self>) {
         // An acknowledged response now belongs to the lease, not to the old request id.
-        match self.delivery.compare_exchange(QUEUED,CANCELLED,Ordering::SeqCst,Ordering::SeqCst) {
+        match self.delivery.compare_exchange(QUEUED, CANCELLED, Ordering::SeqCst, Ordering::SeqCst) {
             Err(ACKED) => return,
             Err(WRITING) => broken(),
             _ => {}
@@ -392,7 +458,9 @@ impl Call {
             if let Some(mut control) = self.control.lock().unwrap().take() {
                 // Any subsequent frame withdraws this connection's in-flight call.
                 let stop = Request::StopTunnel(proto::StopTunnel { tunnel_id: String::new() });
-                if proto::write_frame(&mut control.writer, &stop).is_err() && !self.done.load(Ordering::SeqCst) { broken(); }
+                if proto::write_frame(&mut control.writer, &stop).is_err() && !self.done.load(Ordering::SeqCst) {
+                    broken();
+                }
                 return;
             }
             for _ in 0..250 {
@@ -463,12 +531,14 @@ fn tool(name: &str, args: &Value, agent: &str, call: &Call) -> (String, bool) {
             Err(e) => failed(e, call),
         },
         "list_tunnels" => {
-            let Ok(req) = serde_json::from_value(args.clone()) else { return ("invalid list_tunnels arguments".into(),true); };
+            let Ok(req) = serde_json::from_value(args.clone()) else {
+                return ("invalid list_tunnels arguments".into(), true);
+            };
             match conn.call(&Request::ListTunnels(req)) {
-                Ok(Event::Tunnels { tunnels }) => (json!(tunnels).to_string(),false),
-                Ok(Event::Error {code,message}) => (conn::refusal(code,&message),true),
-                Err(e) => failed(e,call),
-                _ => ("unexpected response".into(),true),
+                Ok(Event::Tunnels { tunnels }) => (json!(tunnels).to_string(), false),
+                Ok(Event::Error { code, message }) => (conn::refusal(code, &message), true),
+                Err(e) => failed(e, call),
+                _ => ("unexpected response".into(), true),
             }
         }
         "kite_add_servers" => {
@@ -601,6 +671,69 @@ impl Keep {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn delivery_only_after_flush_and_never_after_cancellation() {
+        struct Sink<'a>(&'a AtomicU8, &'a mpsc::Receiver<()>);
+        impl Write for Sink<'_> {
+            fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+                assert_eq!(self.0.load(Ordering::SeqCst), WRITING);
+                Ok(data.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                assert_eq!(self.0.load(Ordering::SeqCst), WRITING);
+                assert!(self.1.try_recv().is_err());
+                Ok(())
+            }
+        }
+        for state in [QUEUED, CANCELLED] {
+            let flag = Arc::new(AtomicU8::new(state));
+            let (notify, delivered) = mpsc::channel();
+            let (ack, result) = mpsc::channel();
+            let frame =
+                Frame { line: "response\n".into(), deadline: Instant::now() + DELIVERY, delivery: Some((flag.clone(), notify)), ack };
+            frame.write(&mut Sink(&flag, &delivered)).unwrap();
+            assert_eq!(delivered.try_recv().is_ok(), state == QUEUED);
+            assert_eq!(result.try_recv().is_ok(), state == QUEUED);
+            assert_eq!(flag.load(Ordering::SeqCst), if state == QUEUED { ACKED } else { CANCELLED });
+        }
+    }
+
+    #[test]
+    fn immediate_stop_can_claim_only_its_own_writing_or_delivered_lease_once() {
+        for state in [QUEUED, WRITING, ACKED, CANCELLED] {
+            let calls = Calls::default();
+            let call = Arc::new(Call::default());
+            call.delivery.store(state, Ordering::SeqCst);
+            calls.lock().unwrap().insert("lease:run".into(), call.clone());
+            assert!(take_lease(&Calls::default(), "run").is_none());
+            let claimed = take_lease(&calls, "run");
+            assert_eq!(claimed.is_some_and(|c| Arc::ptr_eq(&call, &c)), matches!(state, WRITING | ACKED));
+            assert!(take_lease(&calls, "run").is_none());
+        }
+    }
+
+    #[test]
+    fn expired_queued_response_never_writes_or_acknowledges() {
+        let (ack, result) = mpsc::channel();
+        let (notify, delivered) = mpsc::channel();
+        let delivery = Some((Arc::new(AtomicU8::new(QUEUED)), notify));
+        let frame = Frame { line: "response\n".into(), deadline: Instant::now(), delivery, ack };
+        let mut output = Vec::new();
+        assert_eq!(frame.write(&mut output).unwrap_err().kind(), std::io::ErrorKind::TimedOut);
+        assert!(output.is_empty());
+        assert!(result.recv().is_err());
+        assert!(delivered.recv().is_err());
+    }
+
+    #[test]
+    fn stale_request_cannot_remove_a_reused_id() {
+        let calls = Calls::default();
+        let new = Arc::new(Call::default());
+        calls.lock().unwrap().insert("1".into(), new.clone());
+        assert!(!remove_own(&calls, "1", &Arc::new(Call::default())));
+        assert!(remove_own(&calls, "1", &new));
+    }
 
     fn stream(n: usize) -> Vec<u8> {
         (0..n).map(|i| b'a' + (i % 26) as u8).collect()

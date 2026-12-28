@@ -109,7 +109,9 @@ pub enum Request {
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub struct ListTunnels { pub server_id: Option<String> }
+pub struct ListTunnels {
+    pub server_id: Option<String>,
+}
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -124,7 +126,9 @@ pub struct StartTunnel {
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub struct StopTunnel { pub tunnel_id: String }
+pub struct StopTunnel {
+    pub tunnel_id: String,
+}
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct TunnelInfo {
@@ -275,8 +279,12 @@ pub enum Event {
         #[serde(default)]
         tunnels: bool,
     },
-    Tunnels { tunnels: Vec<TunnelInfo> },
-    TunnelReady { tunnel: TunnelInfo },
+    Tunnels {
+        tunnels: Vec<TunnelInfo>,
+    },
+    TunnelReady {
+        tunnel: TunnelInfo,
+    },
     TunnelStopped,
     Servers {
         servers: Vec<ServerInfo>,

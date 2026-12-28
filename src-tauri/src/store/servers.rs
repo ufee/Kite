@@ -93,9 +93,12 @@ pub struct Tunnel {
 impl Tunnel {
     pub fn validate(&self) -> Result<(), &'static str> {
         let host = &self.remote_host;
-        let dns = host.len() <= 253 && host.trim_end_matches('.').bytes().any(|b| b.is_ascii_alphabetic())
+        let dns = host.len() <= 253
+            && host.trim_end_matches('.').bytes().any(|b| b.is_ascii_alphabetic())
             && host.strip_suffix('.').unwrap_or(host).split('.').all(|label| {
-                (1..=63).contains(&label.len()) && !label.starts_with('-') && !label.ends_with('-')
+                (1..=63).contains(&label.len())
+                    && !label.starts_with('-')
+                    && !label.ends_with('-')
                     && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
             });
         if self.kind != "local" || self.local_host != "127.0.0.1" || self.remote_port == 0
@@ -114,7 +117,9 @@ impl ServerConfig {
         let mut ids = std::collections::HashSet::new();
         for tunnel in self.servers.iter().flat_map(|s| &s.tunnels) {
             tunnel.validate()?;
-            if !ids.insert(&tunnel.id) { return Err("duplicate tunnel id"); }
+            if !ids.insert(&tunnel.id) {
+                return Err("duplicate tunnel id");
+            }
         }
         Ok(())
     }
@@ -136,12 +141,21 @@ mod tests {
         assert!(cfg.check_tunnels().is_ok());
         cfg.servers[1].tunnels.push(preset);
         assert!(cfg.check_tunnels().is_err());
-        for (key,value) in [("localHost",json!("0.0.0.0")),("localHost",json!("localhost")),("type",json!("remote")),("localPort",json!(65536)),("remotePort",json!(0)),("remotePort",json!(-1))] {
-            let mut bad = data.clone(); bad[key] = value;
+        for (key, value) in [
+            ("localHost", json!("0.0.0.0")),
+            ("localHost", json!("localhost")),
+            ("type", json!("remote")),
+            ("localPort", json!(65536)),
+            ("remotePort", json!(0)),
+            ("remotePort", json!(-1)),
+        ] {
+            let mut bad = data.clone();
+            bad[key] = value;
             assert!(!serde_json::from_value::<Tunnel>(bad).is_ok_and(|t| t.validate().is_ok()));
         }
-        for host in ["https://db", "db:80", "db\u{200b}","x y", "a\n", ":::","a..b","-host", "127.1.1.999"] {
-            let mut bad = data.clone(); bad["remoteHost"] = json!(host);
+        for host in ["https://db", "db:80", "db\u{200b}", "x y", "a\n", ":::", "a..b", "-host", "127.1.1.999"] {
+            let mut bad = data.clone();
+            bad["remoteHost"] = json!(host);
             assert!(serde_json::from_value::<Tunnel>(bad).unwrap().validate().is_err());
         }
     }

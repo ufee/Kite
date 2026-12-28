@@ -248,7 +248,7 @@ async fn handle<S: AsyncRead + AsyncWrite + Send + 'static>(agent: Arc<Agent>, s
             return;
         }
     };
-    let tunnel = matches!(&call,Request::StartTunnel(_) | Request::ListTunnels(_) | Request::StopTunnel(_));
+    let tunnel = matches!(&call, Request::StartTunnel(_) | Request::ListTunnels(_) | Request::StopTunnel(_));
     let streams = matches!(&call, Request::Run(r) if r.stdin_stream) && peer.streams();
     let (stdin_tx, stdin) = if streams {
         let (t, r) = mpsc::channel(STDIN_QUEUE);
@@ -261,8 +261,13 @@ async fn handle<S: AsyncRead + AsyncWrite + Send + 'static>(agent: Arc<Agent>, s
     dispatch(&agent, &peer, call, conn).await;
     if tunnel {
         let mut writer = writer;
-        if tokio::time::timeout(Duration::from_secs(3), &mut writer).await.is_err() { writer.abort(); let _ = writer.await; }
-    } else { let _ = writer.await; }
+        if tokio::time::timeout(Duration::from_secs(3), &mut writer).await.is_err() {
+            writer.abort();
+            let _ = writer.await;
+        }
+    } else {
+        let _ = writer.await;
+    }
     reader.abort();
     let _ = reader.await;
 }
@@ -302,14 +307,19 @@ async fn dispatch(agent: &Arc<Agent>, peer: &Peer, call: Request, mut conn: Conn
         Request::Hello { proto: 0, .. } => {}
         Request::Hello { .. } => conn.send(Event::error(ErrorCode::BadRequest, "one hello per connection")),
         Request::StartTunnel(req) => {
-            if let Err(r) = agent.start_tunnel(peer, req, &mut conn).await { conn.send(r.event()); }
+            if let Err(r) = agent.start_tunnel(peer, req, &mut conn).await {
+                conn.send(r.event());
+            }
         }
         Request::ListTunnels(req) => conn.send(agent.list_tunnels(req)),
         Request::StopTunnel(req) => {
             // accept() authenticated the OS account. The caller's self-declared kind
             // is not an identity: check the stored owner kind, never the caller's label.
-            if agent.tunnels.stop(&req.tunnel_id,true).await.is_ok() { conn.send(Event::TunnelStopped); }
-            else { conn.send(Event::error(ErrorCode::NotFound,"no such CLI tunnel")); }
+            if agent.tunnels.stop(&req.tunnel_id, true).await.is_ok() {
+                conn.send(Event::TunnelStopped);
+            } else {
+                conn.send(Event::error(ErrorCode::NotFound, "no such CLI tunnel"));
+            }
         }
         Request::Servers => {
             let servers = agent.servers();

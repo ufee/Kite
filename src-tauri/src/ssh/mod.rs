@@ -629,7 +629,9 @@ impl Ssh {
                 _ = stop.cancelled() => return Err((Error::Cancelled, false)),
                 result = auth::login(self, &mut handle, &who, method) => result,
             }
-        } else { auth::login(self, &mut handle, &who, method).await };
+        } else {
+            auth::login(self, &mut handle, &who, method).await
+        };
         drop(shake.permit.lock().await.take());
         match res {
             Ok(()) => Ok(Shaken { handle, seen, dropped, fwd: shake.fwd.clone(), openssh: shake.openssh.load(Ordering::Relaxed) }),
@@ -695,7 +697,11 @@ impl Ssh {
 
     /// A dedicated route for local forwarding. Neither opens SFTP nor touches a pooled session.
     pub async fn open_tunnel(
-        self: &Arc<Self>, server: &Server, hops: &[Server], agent: bool, stop: tokio_util::sync::CancellationToken,
+        self: &Arc<Self>,
+        server: &Server,
+        hops: &[Server],
+        agent: bool,
+        stop: tokio_util::sync::CancellationToken,
     ) -> Result<(Handle<Client>, watch::Receiver<bool>)> {
         let mut target = Self::target(server, &server.default_user);
         target.tunnel = Some(stop);

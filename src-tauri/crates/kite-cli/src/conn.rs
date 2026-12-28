@@ -133,7 +133,7 @@ impl Conn {
         let dir = proto::data_dir().ok_or(Fail::NotRunning)?;
         let path = proto::endpoint(&dir)?;
         let stream = connect(&path, duplex)?;
-        let mut c = Conn { stream, version: String::new(), tunnels:false };
+        let mut c = Conn { stream, version: String::new(), tunnels: false };
         c.send(&Request::Hello { proto: proto::PROTO, client, agent: agent.to_owned() })?;
         match c.next()? {
             Some(Event::Hello { version, tunnels, .. }) => {

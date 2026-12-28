@@ -22,15 +22,26 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'sta
 }
 
 #[tauri::command]
-pub async fn ssh_connect(ssh: SshState<'_>, tunnels: super::Tunnels<'_>, server: Server, user: String, interactive: Option<bool>) -> Result<()> {
+pub async fn ssh_connect(
+    ssh: SshState<'_>,
+    tunnels: super::Tunnels<'_>,
+    server: Server,
+    user: String,
+    interactive: Option<bool>,
+) -> Result<()> {
+    let generation = if interactive == Some(true) { Some(tunnels.begin_interactive(&server.id).ok_or(Error::Cancelled)?) } else { None };
     ssh.connect(&server, &user).await?;
-    if interactive == Some(true) { tunnels.interactive(&server.id,&user); }
+    if let Some(token) = generation {
+        tunnels.interactive(&server.id, &user, token);
+    }
     Ok(())
 }
 
 #[tauri::command]
 pub async fn ssh_disconnect(ssh: SshState<'_>, tunnels: super::Tunnels<'_>, server: String, user: Option<String>) -> Result<()> {
-    if user.is_none() { tunnels.disconnect(Some(&server)).await; }
+    if user.is_none() {
+        return tunnels.disconnect(Some(&server)).await;
+    }
     ssh.disconnect(&server, user.as_deref()).await;
     Ok(())
 }

@@ -42,8 +42,13 @@ const GRANT: Duration = Duration::from_secs(30 * 60);
 const POLICY_FILE: &str = "agent.json";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
-#[serde(rename_all="lowercase")]
-pub enum TunnelMode { #[default] Deny, Ask, Allow }
+#[serde(rename_all = "lowercase")]
+pub enum TunnelMode {
+    #[default]
+    Deny,
+    Ask,
+    Allow,
+}
 
 /// What agents may do, per group. Groups not listed are hidden; so is everything while off.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -64,20 +69,47 @@ impl Default for Policy {
 
 impl Policy {
     // A name that disappeared cannot confer access on a future, unrelated group.
-    fn reconcile(&mut self, old: &[String], new: &[String], rename: Option<(String,String)>) {
+    fn reconcile(&mut self, old: &[String], new: &[String], rename: Option<(String, String)>) {
         let keep = |g: &String| old.contains(g) && new.contains(g);
         let mut next = self.clone();
-        next.groups.retain(|g,_| keep(g));
-        next.tunnels.retain(|g,_| keep(g));
-        if let Some((from,to)) = rename && old.contains(&from) && !new.contains(&from) && !old.contains(&to) && new.contains(&to) {
-            if let Some(m) = self.groups.get(&from) { next.groups.insert(to.clone(), *m); }
-            if let Some(m) = self.tunnels.get(&from) { next.tunnels.insert(to, *m); }
+        next.groups.retain(|g, _| keep(g));
+        next.tunnels.retain(|g, _| keep(g));
+        if let Some((from, to)) = rename
+            && old.contains(&from)
+            && !new.contains(&from)
+            && !old.contains(&to)
+            && new.contains(&to)
+        {
+            if let Some(m) = self.groups.get(&from) {
+                next.groups.insert(to.clone(), *m);
+            }
+            if let Some(m) = self.tunnels.get(&from) {
+                next.tunnels.insert(to, *m);
+            }
         }
         *self = next;
     }
 
+    // Revoke stale names before changing the cards on disk. A crash between the
+    // two renames may lose a grant, but must never grant it to a recreated group.
+    fn save_with_cards(&self, path: &std::path::Path, next: &Self, save: impl FnOnce() -> std::io::Result<()>) -> std::io::Result<()> {
+        if self == next {
+            return save();
+        }
+        let old = serde_json::to_vec_pretty(self)?;
+        crate::store::write_atomic(path, &serde_json::to_vec_pretty(next)?)?;
+        if let Err(error) = save() {
+            crate::store::write_atomic(path, &old)
+                .map_err(|rollback| std::io::Error::other(format!("{error}; restoring agent policy failed: {rollback}")))?;
+            return Err(error);
+        }
+        Ok(())
+    }
+
     pub fn tunnel_mode(&self, group: &str) -> TunnelMode {
-        if matches!(self.mode(group), Mode::Hidden | Mode::List) { return TunnelMode::Deny; }
+        if matches!(self.mode(group), Mode::Hidden | Mode::List) {
+            return TunnelMode::Deny;
+        }
         self.tunnels.get(group).copied().unwrap_or_default()
     }
 
@@ -168,7 +200,8 @@ impl AskView {
             old_host: String::new(),
             old_port: 0,
             changed: Vec::new(),
-            tunnel: None, route: Vec::new(),
+            tunnel: None,
+            route: Vec::new(),
         }
     }
 }
@@ -269,7 +302,7 @@ impl Refusal {
 impl Agent {
     pub fn new(app: AppHandle, ssh: Arc<Ssh>, store: Arc<Store>, log: Arc<Log>, dir: PathBuf) -> Arc<Self> {
         let policy: Policy = std::fs::read(dir.join(POLICY_FILE)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        let tunnels = crate::tunnel::TunnelManager::new(ssh.clone(), store.load_servers().unwrap_or_default(),policy.clone());
+        let tunnels = crate::tunnel::TunnelManager::new(ssh.clone(), store.load_servers().unwrap_or_default(), policy.clone());
         let me = Arc::new(Self {
             tunnels,
             app,
@@ -317,19 +350,18 @@ impl Agent {
         lock(&self.policy).clone()
     }
 
-    pub fn save_servers(&self, cfg: ServerConfig, rename: Option<(String,String)>) -> std::io::Result<()> {
+    pub fn save_servers(&self, cfg: ServerConfig, rename: Option<(String, String)>) -> std::io::Result<()> {
         let mut current = lock(&self.policy);
         let mut next = current.clone();
-        next.reconcile(&Self::group_names(&self.config()),&Self::group_names(&cfg),rename);
-        // Persist revocations first. On an interrupted rename a missing grant is safe;
-        // a stale grant on a subsequently recreated name is not.
+        next.reconcile(&Self::group_names(&self.config()), &Self::group_names(&cfg), rename);
+        self.tunnels.save(cfg, &next, |cards| {
+            current.save_with_cards(&self.dir.join(POLICY_FILE), &next, || self.store.save_servers(cards))
+        })?;
         if next != *current {
-            crate::store::write_atomic(&self.dir.join(POLICY_FILE),&serde_json::to_vec_pretty(&next)?)?;
             lock(&self.grants).clear();
-            self.tunnels.policy(next.clone());
             *current = next;
         }
-        self.tunnels.save(&self.store,cfg)
+        Ok(())
     }
 
     /// Saves the policy and applies it now. Any change drops the 30-minute permissions; turning
@@ -337,7 +369,7 @@ impl Agent {
     pub fn set_policy(self: &Arc<Self>, mut p: Policy) -> std::io::Result<()> {
         let mut current = lock(&self.policy);
         let names = Self::group_names(&self.config());
-        p.reconcile(&names,&names,None);
+        p.reconcile(&names, &names, None);
         crate::store::write_atomic(&self.dir.join(POLICY_FILE), &serde_json::to_vec_pretty(&p)?)?;
         let on = p.enabled;
         self.tunnels.policy(p.clone());
@@ -377,7 +409,12 @@ impl Agent {
         self.ask_until(view, cancel, &tokio_util::sync::CancellationToken::new()).await
     }
 
-    async fn ask_until(&self, mut view: AskView, cancel: &mut watch::Receiver<bool>, stop: &tokio_util::sync::CancellationToken) -> Result<Answer, Refusal> {
+    async fn ask_until(
+        &self,
+        mut view: AskView,
+        cancel: &mut watch::Receiver<bool>,
+        stop: &tokio_util::sync::CancellationToken,
+    ) -> Result<Answer, Refusal> {
         view.id = self.id();
         let id = view.id;
         let (tx, rx) = oneshot::channel();
@@ -682,17 +719,34 @@ mod tests {
 
     #[test]
     fn group_lifecycle_carries_both_policies_only_on_a_real_rename() {
-        let mut p:Policy = serde_json::from_str(r#"{"enabled":true,"groups":{"a":"trusted","b":"ask"},"tunnels":{"a":"allow","b":"ask"}}"#).unwrap();
-        let old = ["a".into(),"b".into()];
-        let new = ["c".into(),"b".into()];
-        p.reconcile(&old,&new,Some(("a".into(),"c".into())));
-        assert_eq!(p.tunnel_mode("c"),TunnelMode::Allow);
-        p.reconcile(&new,&["b".into()],Some(("c".into(),"b".into())));
-        assert_eq!(p.mode("b"),Mode::Ask);
-        assert_eq!(p.tunnel_mode("b"),TunnelMode::Ask);
-        p.reconcile(&["b".into()],&[],None);
-        p.reconcile(&[],&old,None);
+        let mut p: Policy =
+            serde_json::from_str(r#"{"enabled":true,"groups":{"a":"trusted","b":"ask"},"tunnels":{"a":"allow","b":"ask"}}"#).unwrap();
+        let old = ["a".into(), "b".into()];
+        let new = ["c".into(), "b".into()];
+        p.reconcile(&old, &new, Some(("a".into(), "c".into())));
+        assert_eq!(p.tunnel_mode("c"), TunnelMode::Allow);
+        p.reconcile(&new, &["b".into()], Some(("c".into(), "b".into())));
+        assert_eq!(p.mode("b"), Mode::Ask);
+        assert_eq!(p.tunnel_mode("b"), TunnelMode::Ask);
+        p.reconcile(&["b".into()], &[], None);
+        p.reconcile(&[], &old, None);
         assert!(p.groups.is_empty() && p.tunnels.is_empty());
+    }
+
+    #[test]
+    fn failed_card_save_restores_policy_on_disk() {
+        let path = std::env::temp_dir().join(format!("kite-policy-{}.json", std::process::id()));
+        let old: Policy = serde_json::from_str(r#"{"enabled":true,"groups":{"a":"ask"},"tunnels":{"a":"allow"}}"#).unwrap();
+        let next = Policy::default();
+        let read = || serde_json::from_slice::<Policy>(&std::fs::read(&path).unwrap()).unwrap();
+        crate::store::write_atomic(&path, &serde_json::to_vec_pretty(&old).unwrap()).unwrap();
+        let result = old.save_with_cards(&path, &next, || {
+            assert_eq!(read(), next);
+            Err(std::io::Error::other("card save failed"))
+        });
+        assert!(result.is_err());
+        assert_eq!(read(), old);
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

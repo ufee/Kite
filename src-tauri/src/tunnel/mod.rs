@@ -5,7 +5,7 @@ pub(crate) mod forward;
 use crate::{
     agent::{Policy, TunnelMode},
     ssh::Ssh,
-    store::{Hop, Routes, Server, ServerConfig, Store, Tunnel},
+    store::{Hop, Routes, Server, ServerConfig, Tunnel},
 };
 use kite_agent_proto::ClientKind;
 use serde::Serialize;
@@ -87,6 +87,11 @@ impl Drop for Lease {
     }
 }
 
+struct Login {
+    token: CancellationToken,
+    parents: Vec<String>,
+}
+
 #[derive(Default)]
 struct Registry {
     cfg: ServerConfig,
@@ -96,6 +101,9 @@ struct Registry {
     entries: HashMap<String, Entry>,
     errors: HashMap<String, Status>,
     interactive: HashSet<String>,
+    // Acquired before an interactive login, invalidated before taking the Stop snapshot.
+    generations: HashMap<String, Login>,
+    disconnecting: HashSet<String>,
 }
 
 pub struct TunnelManager {
@@ -126,7 +134,12 @@ impl TunnelManager {
         r.entries.values().map(|e| e.changes.borrow().clone()).chain(r.errors.values().cloned()).collect()
     }
 
-    pub fn save(&self, store: &Store, cfg: ServerConfig) -> std::io::Result<()> {
+    pub fn save(
+        &self,
+        cfg: ServerConfig,
+        policy: &Policy,
+        persist: impl FnOnce(&ServerConfig) -> std::io::Result<()>,
+    ) -> std::io::Result<()> {
         let mut r = self.lock();
         for entry in r.entries.values() {
             let p = &entry.plan;
@@ -139,7 +152,8 @@ impl TunnelManager {
                 return Err(std::io::Error::other("stop the tunnel before editing its preset"));
             }
         }
-        store.save_servers(&cfg)?;
+        persist(&cfg)?;
+        r.set_policy(policy.clone());
         r.apply(cfg);
         Ok(())
     }
@@ -250,7 +264,9 @@ impl TunnelManager {
 
     fn finish(&self, id: &str, error: Option<String>) {
         let mut r = self.lock();
-        let Some(entry) = r.entries.remove(id) else { return };
+        let Some(entry) = r.entries.remove(id) else {
+            return;
+        };
         let mut status = entry.plan.status;
         status.error = error.filter(|_| !entry.stop.is_cancelled());
         status.state = if status.error.is_some() { "error" } else { "stopped" };
@@ -275,18 +291,25 @@ impl TunnelManager {
             .map_err(|_| "stopping".to_owned())
     }
 
-    pub fn interactive(self: &Arc<Self>, id: &str, user: &str) {
-        let starts = self.lock().auto_start(id, user);
+    pub fn begin_interactive(&self, id: &str) -> Option<CancellationToken> {
+        self.lock().begin_interactive(id)
+    }
+
+    pub fn interactive(self: &Arc<Self>, id: &str, user: &str, generation: CancellationToken) {
+        let starts = self.lock().auto_start(id, user, generation);
         for lease in starts {
             self.launch(lease);
         }
     }
 
-    pub async fn disconnect(&self, server: Option<&str>) {
+    pub async fn disconnect(&self, server: Option<&str>) -> Result<(), crate::error::Error> {
         let waits: Vec<_> = {
             let mut r = self.lock();
             if let Some(id) = server {
-                r.interactive.remove(id);
+                if !r.disconnecting.insert(id.into()) {
+                    return Err(crate::error::Error::Cancelled);
+                }
+                r.invalidate(&HashSet::from([id.to_owned()]));
             } else {
                 r.exiting = true;
             }
@@ -299,11 +322,21 @@ impl TunnelManager {
                 })
                 .collect()
         };
-        // Each worker has already received forced cancellation. Do not report a
-        // completed disconnect while a runtime is still closing its sockets.
-        for mut done in waits {
-            while done.changed().await.is_ok() {}
+        // Forced cancellation is already in effect. An OS resolver may still be
+        // returning; keep that worker tracked and its reservation until it joins.
+        let result = tokio::time::timeout(Duration::from_secs(5), async {
+            if let Some(id) = server {
+                self.ssh.disconnect(id, None).await;
+            }
+            for mut done in waits {
+                while done.changed().await.is_ok() {}
+            }
+        })
+        .await;
+        if let Some(id) = server {
+            self.lock().disconnecting.remove(id);
         }
+        result.map_err(|_| crate::error::Error::Timeout { addr: server.unwrap_or_default().into() })
     }
 }
 
@@ -333,20 +366,61 @@ impl Registry {
             }
         }
         r.errors.retain(|_, row| cfg.servers.iter().any(|s| s.id == row.server_id && s.tunnels.contains(&row.preset)));
-        let old = std::mem::replace(&mut r.cfg, cfg);
-        let Registry { cfg, interactive, .. } = r;
-        interactive.retain(|id| {
-            old.servers.iter().any(|s| {
-                s.id == *id
-                    && cfg.servers.iter().any(|n| n.id == *id && Hop::from(s) == Hop::from(n) && s.jump_server_id == n.jump_server_id)
-            })
+        let by_id: HashMap<_, _> = cfg.servers.iter().map(|n| (&n.id, n)).collect();
+        let changed: HashSet<_> = r
+            .cfg
+            .servers
+            .iter()
+            .filter(|s| by_id.get(&s.id).is_none_or(|n| Hop::from(*s) != Hop::from(*n) || s.jump_server_id != n.jump_server_id))
+            .map(|s| s.id.clone())
+            .collect();
+        r.invalidate(&changed);
+        r.cfg = cfg;
+    }
+
+    // A login through a changed or disconnected parent is stale too, even if the
+    // destination card itself hasn't changed. Use the pre-change route snapshot.
+    fn invalidate(&mut self, changed: &HashSet<String>) {
+        if changed.is_empty() {
+            return;
+        }
+        self.generations.retain(|id, login| {
+            if changed.contains(id) || login.parents.iter().any(|p| changed.contains(p)) {
+                login.token.cancel();
+                self.interactive.remove(id);
+                return false;
+            }
+            true
         });
     }
 
+    fn begin_interactive(&mut self, id: &str) -> Option<CancellationToken> {
+        if self.exiting || self.disconnecting.contains(id) {
+            return None;
+        }
+        if let Some(login) = self.generations.get(id) {
+            return Some(login.token.clone());
+        }
+        let card = self.cfg.servers.iter().find(|s| s.id == id)?;
+        let routes = Routes::new(self.cfg.clone()).ok()?;
+        let parents: Vec<_> =
+            routes.resolve(id, &card.code, card.jump_server_id.as_deref()).ok()?.into_iter().map(|s| s.id.clone()).collect();
+        if parents.iter().any(|p| self.disconnecting.contains(p)) {
+            return None;
+        }
+        let token = CancellationToken::new();
+        self.generations.insert(id.into(), Login { token: token.clone(), parents });
+        Some(token)
+    }
+
     // Reserve in the same critical section as marking this explicit connection.
-    // Neither a parallel panel nor a late start after disconnect can re-arm it.
-    fn auto_start(&mut self, id: &str, user: &str) -> Vec<Lease> {
-        let Some(card) = self.cfg.servers.iter().find(|s| s.id == id && s.default_user == user) else { return vec![] };
+    fn auto_start(&mut self, id: &str, user: &str, generation: CancellationToken) -> Vec<Lease> {
+        if generation.is_cancelled() || self.exiting {
+            return vec![];
+        }
+        let Some(card) = self.cfg.servers.iter().find(|s| s.id == id && s.default_user == user) else {
+            return vec![];
+        };
         if !self.interactive.insert(id.into()) {
             return vec![];
         }
@@ -358,7 +432,7 @@ impl Registry {
         let r = self;
         let server = r.cfg.servers.iter().find(|s| s.id == id).ok_or("unavailable")?.clone();
         let mode = r.policy.tunnel_mode(&server.group);
-        if r.exiting || (agent.is_some() && (r.strict != Some(true) || mode == TunnelMode::Deny)) {
+        if r.exiting || r.disconnecting.contains(id) || (agent.is_some() && (r.strict != Some(true) || mode == TunnelMode::Deny)) {
             return Err("unavailable".into());
         }
         if server.host.trim().is_empty()
@@ -370,8 +444,11 @@ impl Registry {
         }
         r.cfg.check_tunnels()?;
         let routes = Routes::new(r.cfg.clone()).map_err(|e| e.to_string())?;
-        let hops =
+        let hops: Vec<_> =
             routes.resolve(id, &server.code, server.jump_server_id.as_deref()).map_err(|e| e.to_string())?.into_iter().cloned().collect();
+        if hops.iter().any(|s: &Server| r.disconnecting.contains(&s.id)) {
+            return Err("unavailable".into());
+        }
         let (preset_id, preset) = match preset {
             Source::Preset(key) => (Some(key.to_owned()), server.tunnels.iter().find(|t| t.id == key).ok_or("unknown preset")?.clone()),
             Source::Temporary(t) => (None, t),
