@@ -90,6 +90,7 @@ impl Drop for Lease {
 struct Login {
     token: CancellationToken,
     parents: Vec<String>,
+    last: Option<u64>,
 }
 
 #[derive(Default)]
@@ -100,7 +101,6 @@ struct Registry {
     exiting: bool,
     entries: HashMap<String, Entry>,
     errors: HashMap<String, Status>,
-    interactive: HashSet<String>,
     // Acquired before an interactive login, invalidated before taking the Stop snapshot.
     generations: HashMap<String, Login>,
     disconnecting: HashSet<String>,
@@ -295,8 +295,8 @@ impl TunnelManager {
         self.lock().begin_interactive(id)
     }
 
-    pub fn interactive(self: &Arc<Self>, id: &str, user: &str, generation: CancellationToken) {
-        let starts = self.lock().auto_start(id, user, generation);
+    pub fn interactive(self: &Arc<Self>, id: &str, user: &str, generation: CancellationToken, epoch: u64) {
+        let starts = self.lock().auto_start(id, user, generation, epoch);
         for lease in starts {
             self.launch(lease);
         }
@@ -387,7 +387,6 @@ impl Registry {
         self.generations.retain(|id, login| {
             if changed.contains(id) || login.parents.iter().any(|p| changed.contains(p)) {
                 login.token.cancel();
-                self.interactive.remove(id);
                 return false;
             }
             true
@@ -409,21 +408,23 @@ impl Registry {
             return None;
         }
         let token = CancellationToken::new();
-        self.generations.insert(id.into(), Login { token: token.clone(), parents });
+        self.generations.insert(id.into(), Login { token: token.clone(), parents, last: None });
         Some(token)
     }
 
     // Reserve in the same critical section as marking this explicit connection.
-    fn auto_start(&mut self, id: &str, user: &str, generation: CancellationToken) -> Vec<Lease> {
+    fn auto_start(&mut self, id: &str, user: &str, generation: CancellationToken, epoch: u64) -> Vec<Lease> {
         if generation.is_cancelled() || self.exiting {
             return vec![];
         }
         let Some(card) = self.cfg.servers.iter().find(|s| s.id == id && s.default_user == user) else {
             return vec![];
         };
-        if !self.interactive.insert(id.into()) {
+        let Some(login) = self.generations.get_mut(id) else { return vec![] };
+        if login.last.is_some_and(|last| last >= epoch) {
             return vec![];
         }
+        login.last = Some(epoch);
         let presets: Vec<_> = card.tunnels.iter().filter(|t| t.auto_start).map(|t| t.id.clone()).collect();
         presets.iter().filter_map(|key| self.reserve(id, Source::Preset(key), None).ok()).collect()
     }

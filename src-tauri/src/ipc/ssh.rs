@@ -30,9 +30,11 @@ pub async fn ssh_connect(
     interactive: Option<bool>,
 ) -> Result<()> {
     let generation = if interactive == Some(true) { Some(tunnels.begin_interactive(&server.id).ok_or(Error::Cancelled)?) } else { None };
-    ssh.connect(&server, &user).await?;
-    if let Some(token) = generation {
-        tunnels.interactive(&server.id, &user, token);
+    let session = ssh.connect(&server, &user).await?;
+    if let Some(token) = generation
+        && let Some(epoch) = ssh.generation(&server.id, &user, &session)
+    {
+        tunnels.interactive(&server.id, &user, token, epoch);
     }
     Ok(())
 }

@@ -15,7 +15,7 @@ pub mod sftp;
 
 use std::{
     borrow::Cow,
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     path::PathBuf,
     sync::{
         Arc, Mutex, Weak,
@@ -337,7 +337,7 @@ type OnLive = Box<dyn Fn(&str) + Send + Sync>;
 
 enum Slot {
     Pending { epoch: u64, fut: Shared<BoxFuture<'static, Result<Arc<Session>>>> },
-    Live { epoch: u64, session: Arc<Session> },
+    Live { epoch: u64, generation: u64, session: Arc<Session> },
 }
 
 pub struct Ssh {
@@ -349,7 +349,8 @@ pub struct Ssh {
     handshakes: Arc<Semaphore>,
     known_lock: tokio::sync::Mutex<()>,
     slots: Mutex<HashMap<Pair, Slot>>,
-    reconnecting: Mutex<HashSet<Pair>>,
+    // A background retry preserves the interactive generation until retries are exhausted.
+    reconnecting: Mutex<HashMap<Pair, u64>>,
     /// Told the server id whenever a session goes live, by hand or by a reconnect: the transfer
     /// queue resumes what a disconnect paused.
     on_live: std::sync::OnceLock<OnLive>,
@@ -367,7 +368,7 @@ impl Ssh {
             handshakes: Arc::new(Semaphore::new(HANDSHAKES)),
             known_lock: tokio::sync::Mutex::new(()),
             slots: Mutex::new(HashMap::new()),
-            reconnecting: Mutex::new(HashSet::new()),
+            reconnecting: Mutex::new(HashMap::new()),
             on_live: std::sync::OnceLock::new(),
             epoch: AtomicU64::new(0),
         })
@@ -753,6 +754,14 @@ impl Ssh {
         self.slots().iter().any(|((s, _), slot)| s == server && matches!(slot, Slot::Live { session, .. } if !session.is_closed()))
     }
 
+    /// A delayed IPC completion must not count as a login on a replacement session.
+    pub(crate) fn generation(&self, id: &str, user: &str, connected: &Arc<Session>) -> Option<u64> {
+        match self.slots().get(&(id.into(), user.into())) {
+            Some(Slot::Live { generation, session, .. }) if Arc::ptr_eq(connected, session) && !session.is_closed() => Some(*generation),
+            _ => None,
+        }
+    }
+
     /// The session of the pair, connecting if needed. Callers that come while it connects share the result.
     pub async fn connect(self: &Arc<Self>, server: &Server, user: &str) -> Result<Arc<Session>> {
         self.connect_as(server, user, HostMode::Ask).await
@@ -811,7 +820,8 @@ impl Ssh {
             if ours {
                 match &res {
                     Ok((session, _)) => {
-                        slots.insert(pair.clone(), Slot::Live { epoch, session: session.clone() });
+                        let generation = self.reconnecting.lock().unwrap_or_else(|e| e.into_inner()).get(&pair).copied().unwrap_or(epoch);
+                        slots.insert(pair.clone(), Slot::Live { epoch, generation, session: session.clone() });
                     }
                     Err(_) => {
                         slots.remove(&pair);
@@ -836,7 +846,7 @@ impl Ssh {
             }
             Err(e) => {
                 if ours {
-                    let again = self.reconnecting.lock().unwrap_or_else(|e| e.into_inner()).contains(&pair);
+                    let again = self.reconnecting.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&pair);
                     self.status(&pair.0, &pair.1, Some(if again { SessionState::Wait } else { SessionState::Bad }));
                 }
                 Err(e)
@@ -868,15 +878,14 @@ impl Ssh {
         let pair: Pair = (server.id.clone(), user.clone());
         {
             let mut slots = self.slots();
-            if !matches!(slots.get(&pair), Some(Slot::Live { epoch: g, .. }) if *g == epoch) {
-                return;
-            }
+            let Some(Slot::Live { epoch: g, generation, .. }) = slots.get(&pair) else { return };
+            if *g != epoch { return; }
+            self.reconnecting.lock().unwrap_or_else(|e| e.into_inner()).insert(pair.clone(), *generation);
             slots.remove(&pair);
         }
         self.log.err(&server.code, "SSH", msg!("Соединение потеряно · {u}", u = user), "");
         self.status(&pair.0, &pair.1, Some(SessionState::Wait));
-        self.reconnecting.lock().unwrap_or_else(|e| e.into_inner()).insert(pair.clone());
-        let still = |me: &Self| me.reconnecting.lock().unwrap_or_else(|e| e.into_inner()).contains(&pair);
+        let still = |me: &Self| me.reconnecting.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&pair);
         let mut ok = false;
         let mut server = server;
         for (k, pause) in RECONNECT.iter().enumerate() {
@@ -899,7 +908,7 @@ impl Ssh {
             }
         }
         let was = self.reconnecting.lock().unwrap_or_else(|e| e.into_inner()).remove(&pair);
-        if !ok && was && !self.slots().contains_key(&pair) {
+        if !ok && was.is_some() && !self.slots().contains_key(&pair) {
             self.status(&pair.0, &pair.1, Some(SessionState::Bad));
         }
     }
@@ -922,7 +931,7 @@ impl Ssh {
         }
         let was_reconnecting: Vec<Pair> = {
             let mut rec = self.reconnecting.lock().unwrap_or_else(|e| e.into_inner());
-            let hit: Vec<Pair> = rec.iter().filter(|(s, u)| s == server && user.is_none_or(|x| x == u)).cloned().collect();
+            let hit: Vec<Pair> = rec.keys().filter(|(s, u)| s == server && user.is_none_or(|x| x == u)).cloned().collect();
             for p in &hit {
                 rec.remove(p);
             }

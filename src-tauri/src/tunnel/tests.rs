@@ -53,24 +53,39 @@ fn no_revival_after_route_user_preset_or_policy_change() {
 fn auto_start_once_per_interactive_connection_not_per_panel() {
     let mut r = fixture();
     let token = r.begin_interactive("db").unwrap();
-    assert!(r.auto_start("db", "other", token.clone()).is_empty());
-    let mut starts = r.auto_start("db", "deploy", token.clone());
+    assert!(r.auto_start("db", "other", token.clone(), 1).is_empty());
+    let mut starts = r.auto_start("db", "deploy", token.clone(), 1);
     assert_eq!(starts.len(), 1);
     assert!(request(&mut r).is_err());
     let first = starts.pop().unwrap();
     first.stop.cancel();
     r.entries.remove(&first.plan.status.id);
-    assert!(r.auto_start("db", "deploy", token.clone()).is_empty());
+    assert!(r.auto_start("db", "deploy", token.clone(), 1).is_empty());
     r.invalidate(&HashSet::from(["db".into()]));
-    assert!(r.auto_start("db", "deploy", token).is_empty(), "late login after disconnect");
+    assert!(r.auto_start("db", "deploy", token, 1).is_empty(), "late login after disconnect");
     r.disconnecting.insert("db".into());
     assert!(r.begin_interactive("db").is_none());
     assert!(request(&mut r).is_err());
     r.disconnecting.remove("db");
     let token = r.begin_interactive("db").unwrap();
-    let next = r.auto_start("db", "deploy", token.clone()).pop().unwrap();
+    let next = r.auto_start("db", "deploy", token.clone(), 1).pop().unwrap();
     assert_ne!(first.plan.status.id, next.plan.status.id);
     assert_ne!(next.plan.status.id, "sql");
+}
+
+#[test]
+fn explicit_retry_after_exhausted_reconnects_uses_the_new_generation() {
+    let mut r = fixture();
+    let token = r.begin_interactive("db").unwrap();
+    for epoch in [1, 9] {
+        let started = r.auto_start("db", "deploy", token.clone(), epoch);
+        assert_eq!(started.len(), 1);
+        r.entries.clear();
+        drop(started);
+        // Another panel, a background reconnect, or a late result of the previous login.
+        assert!(r.auto_start("db", "deploy", token.clone(), epoch).is_empty());
+        assert!(r.auto_start("db", "deploy", token.clone(), 1).is_empty());
+    }
 }
 
 #[test]
@@ -79,7 +94,7 @@ fn unsafe_preset_and_hidden_server_do_not_reserve_or_dial() {
     let token = r.begin_interactive("db").unwrap();
     r.cfg.servers[1].tunnels[0].local_host = "0.0.0.0".into();
     assert!(request(&mut r).is_err());
-    assert!(r.auto_start("db", "deploy", token.clone()).is_empty());
+    assert!(r.auto_start("db", "deploy", token.clone(), 1).is_empty());
     assert!(r.entries.is_empty());
     let mut r = fixture();
     r.strict = None;
@@ -139,7 +154,7 @@ fn late_login_cannot_start_after_parent_disconnect_or_route_change() {
             r.apply(original);
         }
         let next = r.begin_interactive("db").unwrap();
-        assert!(r.auto_start("db", "deploy", token).is_empty());
-        assert_eq!(r.auto_start("db", "deploy", next).len(), 1);
+        assert!(r.auto_start("db", "deploy", token, 1).is_empty());
+        assert_eq!(r.auto_start("db", "deploy", next, 1).len(), 1);
     }
 }
