@@ -43,7 +43,7 @@ export async function loadServers() {
   emptyGroups.clear();
   for (const g of groupOrder) if (!used.has(g)) emptyGroups.add(g);
 }
-export function saveServers() {
+export function saveServers(rename?: [string, string]) {
   // A group lives as long as it has servers: an emptied or renamed one leaves the order too.
   // One made by hand stays empty until its first server; after that it follows the same rule.
   const used = new Set(servers.map(s => s.group));
@@ -53,7 +53,7 @@ export function saveServers() {
   for (const g of used) if (!groupOrder.includes(g)) groupOrder.push(g);
   // A new group under an old name starts expanded.
   for (const g of Object.keys(ui.closed)) if (!used.has(g)) delete ui.closed[g];
-  return backend.serversSave({ servers: servers.map(s => ({ ...s, users: s.users.map(u => ({ ...u })) })), groups: [...groupOrder] });
+  return backend.serversSave({ servers: servers.map(s => ({ ...s, users: s.users.map(u => ({ ...u })) })), groups: [...groupOrder] }, rename);
 }
 
 /** Recent servers and folders for session.json. */
@@ -144,23 +144,8 @@ export function renameGroup(from: string, to: string) {
   if (emptyGroups.delete(from) && !merge) emptyGroups.add(to);
   for (const s of servers) if (s.group === from) s.group = to;
   if (ui.closed[from] !== undefined) { if (!merge) ui.closed[to] = ui.closed[from]; delete ui.closed[from]; }
-  saveServers().catch(() => toast('Не удалось сохранить список серверов', 'bad'));
-  void moveAiMode(from, merge ? null : to);
+  saveServers(merge ? undefined : [from, to]).catch(() => toast('Не удалось сохранить список серверов', 'bad'));
   toast(tr(merge ? 'Группа «{a}» объединена с «{b}»' : 'Группа «{a}» переименована в «{b}»', { a: from, b: to }), 'ok');
-}
-
-/** The agents' mode follows a renamed group; merged into another one, the group takes that one's mode. */
-export async function moveAiMode(from: string, to: string | null) {
-  try {
-    const p = await backend.aiPolicyGet();
-    const mode = p.groups[from];
-    if (!mode) return;
-    delete p.groups[from];
-    if (to !== null) p.groups[to] = mode;
-    await backend.aiPolicySet(p);
-  } catch {
-    toast('Не удалось сохранить настройки агентов', 'bad');
-  }
 }
 
 export const sideGroups = computed(() => {

@@ -14,7 +14,19 @@ export interface ServerUser {
   key: string;
 }
 
+export interface Tunnel {
+  id: string; name: string; type: 'local'; localHost: '127.0.0.1'; localPort: number;
+  remoteHost: string; remotePort: number; autoStart: boolean;
+}
+export interface TunnelStatus {
+  id: string; serverId: ServerId; presetId: string | null; preset: Tunnel;
+  agent: 'cli' | 'mcp' | null; state: 'starting' | 'active' | 'error';
+  port: number | null; error: string | null; channelError: string | null;
+}
+export type TunnelMode = 'deny' | 'ask' | 'allow';
+
 export interface Server {
+  tunnels?: Tunnel[];
   id: ServerId;
   code: string;
   group: string;
@@ -189,11 +201,14 @@ export interface AiPolicy {
   /** Off: the asking groups run commands without the dialog. */
   confirm: boolean;
   groups: Record<string, AiMode>;
+  tunnels: Record<string, TunnelMode>;
 }
 /** A request from an AI agent that waits for the person. */
 export interface AiAsk {
   id: number;
-  kind: 'run' | 'add' | 'update';
+  kind: 'run' | 'add' | 'update' | 'tunnel';
+  route?: string[];
+  tunnel?: { local_port: number; remote_host: string; remote_port: number } | null;
   /** What the agent calls itself: a claim, not checked. */
   agent: string;
   client: 'cli' | 'mcp';
@@ -264,7 +279,11 @@ export interface Backend {
   readonly platform: 'windows' | 'linux' | 'macos';
 
   // SSH
-  sshConnect(server: Server, user: string): Promise<void>;
+  tunnelList(): Promise<TunnelStatus[]>;
+  tunnelStart(server: ServerId, preset: string): Promise<void>;
+  tunnelStop(id: string): Promise<void>;
+  onTunnels(cb: () => void): Unlisten;
+  sshConnect(server: Server, user: string, interactive?: boolean): Promise<void>;
   sshDisconnect(server: ServerId, user?: string): Promise<void>;
   sshTest(draft: ServerDraft): Promise<TestResult>;
   hostkeyRespond(reqId: number, trust: boolean): void;
@@ -366,7 +385,7 @@ export interface Backend {
   /** `shell` is the setting (pwsh, powershell, cmd, or a path on Linux); servers run the user's login shell. */
   /** Output is UTF-8 bytes from the core (xterm parses them faster than strings) or text from the mock. */
   /** `onExit` comes after the last output and only for a terminal the UI did not close itself. */
-  ptyOpen(src: Src, user: string, cwd: string, shell: string, cols: number, rows: number, onData: (data: string | Uint8Array) => void, onExit: (reason: PtyExit) => void): Promise<number>;
+  ptyOpen(src: Src, user: string, cwd: string, shell: string, cols: number, rows: number, onData: (data: string | Uint8Array) => void, onExit: (reason: PtyExit) => void, interactive?: boolean): Promise<number>;
   ptyWrite(id: number, data: string): void;
   ptyResize(id: number, cols: number, rows: number): void;
   /** The terminal is behind on output: the core stops reading until it catches up. */
@@ -407,7 +426,7 @@ export interface Backend {
 
   // Server list: the core owns the config file, the UI edits a copy and saves it whole
   serversLoad(): Promise<ServerConfig>;
-  serversSave(cfg: ServerConfig): Promise<void>;
+  serversSave(cfg: ServerConfig, rename?: [string, string]): Promise<void>;
 
   // Files of the app data folder: settings and session are the UI's own JSON, the core only stores them
   stateLoad(doc: StateDoc): Promise<unknown | null>;

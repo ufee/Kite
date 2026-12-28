@@ -15,7 +15,7 @@ import { MockBackend } from './mock';
 import { fail } from './mock/fs';
 import type { Store } from './store';
 import type {
-  AgentStatus, AiAnswer, AiAsk, AiPolicy, AiRunning, BackendError, BatchReport, ConflictPolicy, Endpoint, Entry, ErrCode, HostKeyRequest, ImportServer, LogRow, PassphraseRequest,
+  TunnelStatus, AgentStatus, AiAnswer, AiAsk, AiPolicy, AiRunning, BackendError, BatchReport, ConflictPolicy, Endpoint, Entry, ErrCode, HostKeyRequest, ImportServer, LogRow, PassphraseRequest,
   PtyExit, Server, ServerConfig, ServerDraft, ServerId, SessionState, Src, TestResult, TextFile, TransferItem, UpdateInfo,
 } from './types';
 
@@ -147,6 +147,7 @@ export class TauriBackend extends MockBackend {
     void listen<HostKeyRequest>('ssh://hostkey', e => this.emit('hostkey', e.payload));
     void listen<PassphraseRequest>('ssh://passphrase', e => this.emit('passphrase', e.payload));
     void listen<number[]>('ssh://prompt-gone', e => this.emit('promptGone', e.payload));
+    void listen('tunnel://changed', () => this.emit('tunnels'));
     void listen<AiAsk>('agent://ask', e => this.emit('aiAsk', e.payload));
     void listen<number[]>('agent://gone', e => this.emit('aiGone', e.payload));
     void listen<AiRunning[]>('agent://running', e => this.emit('aiRunning', e.payload));
@@ -192,7 +193,10 @@ export class TauriBackend extends MockBackend {
   }
 
   /* ---------- SSH ---------- */
-  override sshConnect(server: Server, user: string) { return call<void>('ssh_connect', { server, user }); }
+  override tunnelList() { return call<TunnelStatus[]>('tunnel_list'); }
+  override tunnelStart(server: ServerId, preset: string) { return call<void>('tunnel_start', { server, preset }); }
+  override tunnelStop(id: string) { return call<void>('tunnel_stop', { id }); }
+  override sshConnect(server: Server, user: string, interactive = false) { return call<void>('ssh_connect', { server, user, interactive }); }
   override sshDisconnect(server: ServerId, user?: string) { return call<void>('ssh_disconnect', { server, user: user ?? null }); }
   override sshSessions() { return call<{ server: ServerId; user: string; state: SessionState }[]>('ssh_sessions'); }
   override async logTail() {
@@ -333,11 +337,11 @@ export class TauriBackend extends MockBackend {
 
   /* ---------- Terminal ---------- */
   override async ptyOpen(src: Src, user: string, cwd: string, shell: string, cols: number, rows: number,
-    onData: (data: string | Uint8Array) => void, onExit: (reason: PtyExit) => void) {
+    onData: (data: string | Uint8Array) => void, onExit: (reason: PtyExit) => void, interactive = false) {
     if (!isLocal(src)) {
       const s = this.servers.get(src);
       if (!s) throw { code: 'ENOENT', title: tr('Сервер удалён из списка'), text: '' } satisfies BackendError;
-      await this.sshConnect(s, user);
+      await this.sshConnect(s, user, interactive);
     }
     // One ordered channel: bytes as ArrayBuffers (xterm keeps UTF-8 split between chunks), then `{exit}`.
     // Messages can beat the reply with the id: they wait until the caller has it.

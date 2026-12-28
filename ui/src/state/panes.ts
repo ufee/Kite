@@ -166,7 +166,7 @@ function paneRestore(i: number, saved: Saved | null) {
 }
 
 /* ---------- Navigation ---------- */
-export async function setSource(i: number, src: Src, user?: string, path?: string) {
+export async function setSource(i: number, src: Src, user?: string, path?: string, interactive = true) {
   const p = panes[i];
   paneSave(i);
   Object.assign(p, { edit: null, sel: [], cur: null, anchor: null, pathErr: '', back: [], opening: null });
@@ -189,7 +189,7 @@ export async function setSource(i: number, src: Src, user?: string, path?: strin
   const target = path || saved?.path || s.startDir || homeOf(user);
   Object.assign(p, { src, user, path: target, input: target, list: markRaw([]), state: 'loading', msg: { title: tr('Подключение к {who}…', { who: `${user}@${s.code}` }) } });
   touchRecent(src);
-  try { await backend.sshConnect(s, user); } catch (e) {
+  try { await backend.sshConnect(s, user, interactive); } catch (e) {
     if (p.token !== token) return;
     p.state = 'error'; p.msg = errOf(e);
     return;
@@ -458,7 +458,7 @@ export async function destSource(d: Record<string, any>) {
   else {
     const s = srvBy(d.src)!;
     d.user = s.defaultUser; d.path = s.startDir || homeOf(s.defaultUser); d.input = d.path; d.loading = true;
-    try { await backend.sshConnect(s, d.user); } catch (e) { d.err = errOf(e).title; d.loading = false; return; }
+    try { await backend.sshConnect(s, d.user, true); } catch (e) { d.err = errOf(e).title; d.loading = false; return; }
   }
   d.input = d.path;
   destList(d);

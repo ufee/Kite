@@ -40,6 +40,8 @@ Passwords, passphrases and private keys never go into this file. Maximum size 2 
 
 A jump can appear later in the file or already exist in Kite. When exporting only some groups, include the jump servers too if the other PC does not have them. Kite rejects cycles, missing links and local `jumpServerId` values. Older versions without ProxyJump ignore `jumpServer`; upgrade before importing routed servers.
 
+Local tunnel presets (`tunnels` on the saved card) stay on this computer. Export and Copy JSON omit them. Import keeps existing presets on matching cards and never adds presets or enables automatic starts from the file.
+
 ## Import
 
 Drop the file, choose it, or paste with **From clipboard**; **Example** loads a sample. Kite matches servers by `code` and shows the changes before applying them: new, changed (address, port, description, group, users), unchanged. **Delete servers missing from the file** also removes the servers the file does not have; it is off by default.

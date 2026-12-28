@@ -117,7 +117,7 @@ export async function restoreSession(s: SessionFile) {
     const p = s.panes?.[i];
     // A removed server sends its pane to This PC.
     if (!p || (!isLocal(p.src) && !srvBy(p.src))) return setSource(i, 'local');
-    return setSource(i, p.src, p.user || undefined, p.path || undefined);
+    return setSource(i, p.src, p.user || undefined, p.path || undefined, false);
   }));
   await restoreTerms(s.terms ?? [], s.term ?? null);
   // A server that takes long to answer must not keep the session unsaved for long.

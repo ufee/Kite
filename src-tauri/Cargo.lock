@@ -2620,6 +2620,7 @@ dependencies = [
  "tauri-plugin-updater",
  "tauri-plugin-window-state",
  "tokio",
+ "tokio-util",
  "trash",
  "webview2-com",
  "windows-core",

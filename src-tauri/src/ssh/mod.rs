@@ -128,6 +128,7 @@ pub struct Target {
     pub keepalive: u32,
     jump_server_id: Option<String>,
     draft: bool,
+    tunnel: Option<tokio_util::sync::CancellationToken>,
 }
 
 impl Target {
@@ -256,7 +257,7 @@ impl client::Handler for Client {
     }
 
     async fn disconnected(&mut self, reason: client::DisconnectReason<Self::Error>) -> std::result::Result<(), Self::Error> {
-        let _ = self.shake.dropped.send(true);
+        self.shake.dropped.send_replace(true);
         match reason {
             client::DisconnectReason::ReceivedDisconnect(_) => Ok(()),
             client::DisconnectReason::Error(e) => Err(e),
@@ -373,11 +374,11 @@ impl Ssh {
     }
 
     pub fn set_strict(&self, on: bool) {
-        self.strict.store(on, Ordering::Relaxed);
+        self.strict.store(on, Ordering::SeqCst);
     }
 
     pub fn strict(&self) -> bool {
-        self.strict.load(Ordering::Relaxed)
+        self.strict.load(Ordering::SeqCst)
     }
 
     fn status(&self, server: &str, user: &str, state: Option<SessionState>) {
@@ -424,7 +425,11 @@ impl Ssh {
         let fp = known_hosts::fingerprint(key);
         let src = shake.code.as_str();
         let algo = key.algorithm().as_str().to_owned();
-        if !self.strict.load(Ordering::Relaxed) {
+        if !self.strict() {
+            if shake.mode == HostMode::Agent {
+                shake.set_seen(HostSeen::Rejected);
+                return false;
+            }
             self.log.add(src, "KEY", format!("{algo} {fp}"), "Ключ хоста не проверяется: проверка выключена", State::Err);
             shake.set_seen(HostSeen::Unchecked);
             return true;
@@ -610,8 +615,21 @@ impl Ssh {
         if matches!(seen, HostSeen::Unverified(_)) && (mode == HostMode::ReportJump || matches!(method, Method::Password(_))) {
             return Ok(Shaken { handle, seen, dropped, fwd: shake.fwd.clone(), openssh: shake.openssh.load(Ordering::Relaxed) });
         }
+        // This runs for *each* hop, before even authenticate_none sends the login name.
+        if t.tunnel.as_ref().is_some_and(|stop| stop.is_cancelled()) {
+            return Err((Error::Cancelled, false));
+        }
+        if mode == HostMode::Agent && (!self.strict() || !matches!(seen, HostSeen::Known | HostSeen::Trusted)) {
+            return Err((Error::HostkeyRejected, false));
+        }
         let who = auth::Who { permit: Some(&shake.permit), waited: Some(&shake.waited), ..t.who() };
-        let res = auth::login(self, &mut handle, &who, method).await;
+        let res = if let Some(stop) = &t.tunnel {
+            tokio::select! {
+                biased;
+                _ = stop.cancelled() => return Err((Error::Cancelled, false)),
+                result = auth::login(self, &mut handle, &who, method) => result,
+            }
+        } else { auth::login(self, &mut handle, &who, method).await };
         drop(shake.permit.lock().await.take());
         match res {
             Ok(()) => Ok(Shaken { handle, seen, dropped, fwd: shake.fwd.clone(), openssh: shake.openssh.load(Ordering::Relaxed) }),
@@ -661,6 +679,7 @@ impl Ssh {
             keepalive: server.keepalive,
             jump_server_id: server.jump_server_id.clone(),
             draft: false,
+            tunnel: None,
         }
     }
 
@@ -672,6 +691,21 @@ impl Ssh {
             return pass.map(Method::Password).ok_or(Error::NoSecret);
         }
         Ok(Method::Keys(key_source(server, user)))
+    }
+
+    /// A dedicated route for local forwarding. Neither opens SFTP nor touches a pooled session.
+    pub async fn open_tunnel(
+        self: &Arc<Self>, server: &Server, hops: &[Server], agent: bool, stop: tokio_util::sync::CancellationToken,
+    ) -> Result<(Handle<Client>, watch::Receiver<bool>)> {
+        let mut target = Self::target(server, &server.default_user);
+        target.tunnel = Some(stop);
+        let method = Self::method_for(server, &server.default_user).await?;
+        let mode = if agent { HostMode::Agent } else { HostMode::Ask };
+        let (login, _) = self.handshake_route(&target, &method, mode, hops.to_vec()).await?;
+        if agent && (!self.strict() || !matches!(login.seen, HostSeen::Known | HostSeen::Trusted)) {
+            return Err(Error::HostkeyRejected);
+        }
+        Ok((login.handle, login.dropped))
     }
 
     /// A second connection of the pair for transfers, so a big file does not slow the terminal echo.
@@ -995,6 +1029,7 @@ impl Draft {
             keepalive: 0,
             jump_server_id: self.jump_server_id.clone(),
             draft: true,
+            tunnel: None,
         }
     }
 

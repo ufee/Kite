@@ -228,7 +228,7 @@ function input(t: Term, d: string) {
   backend.ptyWrite(t.pty, d);
 }
 
-async function connect(t: Term, quiet = false): Promise<boolean> {
+async function connect(t: Term, quiet = false, interactive = true): Promise<boolean> {
   const v = views.get(t.id)!;
   t.busy = true; t.dead = false;
   if (!isLocal(t.src)) {
@@ -246,7 +246,7 @@ async function connect(t: Term, quiet = false): Promise<boolean> {
     // Output and the exit wait until the id is here, so `started` is set by then.
     const id = await backend.ptyOpen(t.src, t.user, t.cwd, settings.shell, v.xt.cols, v.xt.rows,
       d => { if (!over && views.has(t.id)) output(t, v, d); },
-      reason => { over = true; exited(t, reason, performance.now() - started); });
+      reason => { over = true; exited(t, reason, performance.now() - started); }, interactive);
     // Closed while connecting: nobody shows this shell.
     if (!views.has(t.id)) { backend.ptyClose(id); return false; }
     t.pty = id;
@@ -365,7 +365,7 @@ export async function restoreTerms(saved: SavedTerm[], active: number | null) {
     if (hist) v.xt.write(hist + '\r\n');
     if (s.dead) { v.xt.write(DIM(tr('Enter: подключиться снова'))); return; }
     v.xt.write(DIM(tr(hist ? 'Новая сессия, история выше' : 'Новая сессия')));
-    void connect(t, true).then(async ok => {
+    void connect(t, true, false).then(async ok => {
       if (!ok || !s.input) return;
       await shellReady(v);
       if (t.pty && !t.dead) input(t, s.input);

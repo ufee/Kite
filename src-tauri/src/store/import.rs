@@ -197,6 +197,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn imports_never_install_a_tunnel_or_enable_auto_start() {
+        let raw = r#"{"servers":[{"code":"db","host":"h","tunnels":[{"id":"sql","autoStart":true}]}]}"#;
+        for list in [parse(raw).unwrap(), parse_for_agent(raw).unwrap()] {
+            let cards = serde_json::to_value(list).unwrap();
+            assert_eq!(cards[0]["code"], "db");
+            assert!(cards[0].get("tunnels").is_none());
+        }
+    }
+
+    #[test]
     fn portable_routes_keep_absence_distinct_from_direct() {
         let raw = r#"{"servers":[{"code":"db","host":"h","jumpServer":" edge-1 "},
             {"code":"edge-1","host":"h","jumpServer":null},{"code":"old","host":"h"}]}"#;

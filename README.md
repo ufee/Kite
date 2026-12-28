@@ -37,6 +37,7 @@
 - **Jump hosts (ProxyJump).** Pick another saved server in the [server card](docs/user-guide.md#jump-hosts-proxyjump). Kite follows the chain for terminals, files and CLI commands.
 - **Works with your OpenSSH setup.** The same `~/.ssh/known_hosts`, the OpenSSH agent and the keys in `~/.ssh`.
 - **Careful with secrets.** Passwords live in the OS keychain, passphrases are never stored, neither reaches the log; the interface has no file system access.
+- **Local SSH tunnels.** Reach a private service via a saved route on a loopback-only TCP port. [How to use tunnels](docs/user-guide.md#local-tunnels).
 - **AI agents without your keys.** Claude Code, Codex or Cursor list your servers and run commands through Kite: `kite-cli` with a skill, or MCP. Kite logs in itself and returns only the output; off by default, a mode for each group, and a command you confirm in Kite unless you choose otherwise. See [AI agents](docs/ai-agents.md).
 - **Small.** A Rust core in the system WebView: v26.12.2 is a 4.8 MB installer on Windows and a 7.6 MB `tar.gz` on Linux.
 

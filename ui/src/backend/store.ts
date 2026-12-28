@@ -10,7 +10,7 @@ export interface Store {
   load(doc: StateDoc): Promise<unknown | null>;
   save(doc: StateDoc, data: unknown): Promise<void>;
   serversLoad(): Promise<ServerConfig | null>;
-  serversSave(cfg: ServerConfig): Promise<void>;
+  serversSave(cfg: ServerConfig, rename?: [string, string]): Promise<void>;
   termLoad(id: number): Promise<string | null>;
   termSave(id: number, data: string): Promise<void>;
   termPrune(keep: number[]): Promise<void>;
@@ -22,7 +22,7 @@ export const tauriStore: Store = {
   load: doc => invoke('state_load', { doc }),
   save: (doc, data) => invoke('state_save', { doc, data }),
   serversLoad: () => invoke('servers_load'),
-  serversSave: cfg => invoke('servers_save', { cfg }),
+  serversSave: (cfg, rename) => invoke('servers_save', { cfg, rename }),
   termLoad: id => invoke('term_load', { id }),
   termSave: (id, data) => invoke('term_save', { id, data }),
   termPrune: keep => invoke('term_prune', { keep }),

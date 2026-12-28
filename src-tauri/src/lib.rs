@@ -20,6 +20,7 @@ mod ssh;
 mod store;
 mod term;
 mod transfer;
+mod tunnel;
 #[cfg(windows)]
 mod tray;
 mod update;
@@ -90,7 +91,9 @@ pub fn run() {
             app.manage(log.clone());
             let ssh = ssh::Ssh::new(app.handle().clone(), log.clone());
             app.manage(ssh.clone());
-            app.manage(agent::Agent::new(app.handle().clone(), ssh.clone(), store.clone(), log.clone(), dir));
+            let agent = agent::Agent::new(app.handle().clone(), ssh.clone(), store.clone(), log.clone(), dir);
+            app.manage(agent.tunnels.clone());
+            app.manage(agent);
             app.manage(Arc::new(term::Terms::default()));
             let q = transfer::Transfers::new(app.handle().clone(), ssh.clone(), log.clone(), store);
             app.manage(q.clone());
@@ -126,6 +129,9 @@ pub fn run() {
             ipc::state_save,
             ipc::servers_load,
             ipc::servers_save,
+            ipc::tunnel_list,
+            ipc::tunnel_start,
+            ipc::tunnel_stop,
             ipc::tray_set,
             ipc::autostarted,
             ipc::update_check,
@@ -212,6 +218,12 @@ pub fn run() {
 
 /// What has to be on disk before the process ends: on exit, and before an update replaces Kite.
 pub(crate) fn before_exit<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    if let Some(t) = app.try_state::<Arc<tunnel::TunnelManager>>() {
+        let manager = t.inner().clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        tauri::async_runtime::spawn(async move { manager.disconnect(None).await; let _ = tx.send(()); });
+        let _ = rx.recv_timeout(std::time::Duration::from_secs(6));
+    }
     // The queue is saved at most every 2 s: what changed since must not be lost on closing.
     if let Some(q) = app.try_state::<Arc<transfer::Transfers>>() {
         q.save_now();

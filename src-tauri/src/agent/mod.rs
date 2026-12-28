@@ -8,6 +8,7 @@
 mod exec;
 mod journal;
 mod listen;
+mod tunnels;
 
 use std::{
     collections::{BTreeMap, HashMap},
@@ -40,6 +41,10 @@ const ASK_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 const GRANT: Duration = Duration::from_secs(30 * 60);
 const POLICY_FILE: &str = "agent.json";
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all="lowercase")]
+pub enum TunnelMode { #[default] Deny, Ask, Allow }
+
 /// What agents may do, per group. Groups not listed are hidden; so is everything while off.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
@@ -48,15 +53,34 @@ pub struct Policy {
     /// Off: the asking groups run commands without the dialog, as trusted ones do.
     pub confirm: bool,
     pub groups: BTreeMap<String, Mode>,
+    pub tunnels: BTreeMap<String, TunnelMode>,
 }
 
 impl Default for Policy {
     fn default() -> Self {
-        Self { enabled: false, confirm: true, groups: BTreeMap::new() }
+        Self { enabled: false, confirm: true, groups: BTreeMap::new(), tunnels: BTreeMap::new() }
     }
 }
 
 impl Policy {
+    // A name that disappeared cannot confer access on a future, unrelated group.
+    fn reconcile(&mut self, old: &[String], new: &[String], rename: Option<(String,String)>) {
+        let keep = |g: &String| old.contains(g) && new.contains(g);
+        let mut next = self.clone();
+        next.groups.retain(|g,_| keep(g));
+        next.tunnels.retain(|g,_| keep(g));
+        if let Some((from,to)) = rename && old.contains(&from) && !new.contains(&from) && !old.contains(&to) && new.contains(&to) {
+            if let Some(m) = self.groups.get(&from) { next.groups.insert(to.clone(), *m); }
+            if let Some(m) = self.tunnels.get(&from) { next.tunnels.insert(to, *m); }
+        }
+        *self = next;
+    }
+
+    pub fn tunnel_mode(&self, group: &str) -> TunnelMode {
+        if matches!(self.mode(group), Mode::Hidden | Mode::List) { return TunnelMode::Deny; }
+        self.tunnels.get(group).copied().unwrap_or_default()
+    }
+
     pub fn mode(&self, group: &str) -> Mode {
         if !self.enabled {
             return Mode::Hidden;
@@ -90,7 +114,7 @@ impl Peer {
 #[serde(rename_all = "camelCase")]
 pub struct AskView {
     pub id: u64,
-    /// `run`, `add` or `update`.
+    /// `run`, `add`, `update` or `tunnel`.
     pub kind: &'static str,
     pub agent: String,
     pub client: ClientKind,
@@ -117,6 +141,8 @@ pub struct AskView {
     pub old_host: String,
     pub old_port: u16,
     pub changed: Vec<String>,
+    pub tunnel: Option<kite_agent_proto::TunnelInfo>,
+    pub route: Vec<String>,
 }
 
 impl AskView {
@@ -142,6 +168,7 @@ impl AskView {
             old_host: String::new(),
             old_port: 0,
             changed: Vec::new(),
+            tunnel: None, route: Vec::new(),
         }
     }
 }
@@ -200,6 +227,7 @@ pub struct Agent {
     log: Arc<Log>,
     dir: PathBuf,
     policy: Mutex<Policy>,
+    pub tunnels: Arc<crate::tunnel::TunnelManager>,
     /// "Allow for 30 minutes": server id and user, until.
     grants: Mutex<HashMap<(String, String), Grant>>,
     asks: Mutex<HashMap<u64, Open>>,
@@ -240,8 +268,10 @@ impl Refusal {
 
 impl Agent {
     pub fn new(app: AppHandle, ssh: Arc<Ssh>, store: Arc<Store>, log: Arc<Log>, dir: PathBuf) -> Arc<Self> {
-        let policy = std::fs::read(dir.join(POLICY_FILE)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let policy: Policy = std::fs::read(dir.join(POLICY_FILE)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let tunnels = crate::tunnel::TunnelManager::new(ssh.clone(), store.load_servers().unwrap_or_default(),policy.clone());
         let me = Arc::new(Self {
+            tunnels,
             app,
             ssh,
             store,
@@ -287,12 +317,32 @@ impl Agent {
         lock(&self.policy).clone()
     }
 
+    pub fn save_servers(&self, cfg: ServerConfig, rename: Option<(String,String)>) -> std::io::Result<()> {
+        let mut current = lock(&self.policy);
+        let mut next = current.clone();
+        next.reconcile(&Self::group_names(&self.config()),&Self::group_names(&cfg),rename);
+        // Persist revocations first. On an interrupted rename a missing grant is safe;
+        // a stale grant on a subsequently recreated name is not.
+        if next != *current {
+            crate::store::write_atomic(&self.dir.join(POLICY_FILE),&serde_json::to_vec_pretty(&next)?)?;
+            lock(&self.grants).clear();
+            self.tunnels.policy(next.clone());
+            *current = next;
+        }
+        self.tunnels.save(&self.store,cfg)
+    }
+
     /// Saves the policy and applies it now. Any change drops the 30-minute permissions; turning
     /// agents off also withdraws the dialogs and stops what runs.
-    pub fn set_policy(self: &Arc<Self>, p: Policy) -> std::io::Result<()> {
+    pub fn set_policy(self: &Arc<Self>, mut p: Policy) -> std::io::Result<()> {
+        let mut current = lock(&self.policy);
+        let names = Self::group_names(&self.config());
+        p.reconcile(&names,&names,None);
         crate::store::write_atomic(&self.dir.join(POLICY_FILE), &serde_json::to_vec_pretty(&p)?)?;
         let on = p.enabled;
-        *lock(&self.policy) = p;
+        self.tunnels.policy(p.clone());
+        *current = p;
+        drop(current);
         lock(&self.grants).clear();
         if on {
             self.start();
@@ -323,7 +373,11 @@ impl Agent {
     }
 
     /// Waits for the person; `None` when the client went away or nobody answered in time.
-    async fn ask(&self, mut view: AskView, cancel: &mut watch::Receiver<bool>) -> Result<Answer, Refusal> {
+    async fn ask(&self, view: AskView, cancel: &mut watch::Receiver<bool>) -> Result<Answer, Refusal> {
+        self.ask_until(view, cancel, &tokio_util::sync::CancellationToken::new()).await
+    }
+
+    async fn ask_until(&self, mut view: AskView, cancel: &mut watch::Receiver<bool>, stop: &tokio_util::sync::CancellationToken) -> Result<Answer, Refusal> {
         view.id = self.id();
         let id = view.id;
         let (tx, rx) = oneshot::channel();
@@ -333,6 +387,7 @@ impl Agent {
             crate::show_main(&self.app);
         }
         let res = tokio::select! {
+            _ = stop.cancelled() => Err(Refusal::new(ErrorCode::Cancelled,"cancelled")),
             a = rx => a.map_err(|_| Refusal::new(ErrorCode::Cancelled, "the request was withdrawn")),
             _ = fired(cancel) => Err(Refusal::new(ErrorCode::Cancelled, "cancelled")),
             _ = tokio::time::sleep(ASK_TIMEOUT) => Err(Refusal::new(ErrorCode::NoAnswer, "no answer in Kite")),
@@ -626,6 +681,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn group_lifecycle_carries_both_policies_only_on_a_real_rename() {
+        let mut p:Policy = serde_json::from_str(r#"{"enabled":true,"groups":{"a":"trusted","b":"ask"},"tunnels":{"a":"allow","b":"ask"}}"#).unwrap();
+        let old = ["a".into(),"b".into()];
+        let new = ["c".into(),"b".into()];
+        p.reconcile(&old,&new,Some(("a".into(),"c".into())));
+        assert_eq!(p.tunnel_mode("c"),TunnelMode::Allow);
+        p.reconcile(&new,&["b".into()],Some(("c".into(),"b".into())));
+        assert_eq!(p.mode("b"),Mode::Ask);
+        assert_eq!(p.tunnel_mode("b"),TunnelMode::Ask);
+        p.reconcile(&["b".into()],&[],None);
+        p.reconcile(&[],&old,None);
+        assert!(p.groups.is_empty() && p.tunnels.is_empty());
+    }
+
+    #[test]
     fn grant_requires_the_approved_destination_and_route() {
         let mut db = Server { host: "db.internal".into(), port: 22, ..Default::default() };
         let route = [Hop::from(&Server { id: "edge".into(), ..Default::default() })];
@@ -641,7 +711,7 @@ mod tests {
 
     #[test]
     fn policy_hides_unknown_groups_and_everything_when_off() {
-        let mut p = Policy { enabled: true, confirm: true, groups: BTreeMap::from([("Web".into(), Mode::Ask)]) };
+        let mut p = Policy { enabled: true, confirm: true, tunnels: BTreeMap::new(), groups: BTreeMap::from([("Web".into(), Mode::Ask)]) };
         assert_eq!(p.mode("Web"), Mode::Ask);
         assert_eq!(p.mode("DB"), Mode::Hidden);
         p.enabled = false;
@@ -654,7 +724,7 @@ mod tests {
     #[test]
     fn confirm_off_trusts_the_asking_groups_only() {
         let groups = BTreeMap::from([("A".into(), Mode::Ask), ("B".into(), Mode::Ask30), ("L".into(), Mode::List), ("H".into(), Mode::Hidden)]);
-        let p = Policy { enabled: true, confirm: false, groups };
+        let p = Policy { enabled: true, confirm: false, groups, ..Default::default() };
         assert_eq!(p.mode("A"), Mode::Trusted);
         assert_eq!(p.mode("B"), Mode::Trusted);
         assert_eq!(p.mode("L"), Mode::List);

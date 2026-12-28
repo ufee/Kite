@@ -13,6 +13,7 @@ import {
 } from '../state/panes';
 import { openTerm, termHere } from '../state/terms';
 import { openPalette } from '../state/palette';
+import { activeTunnels, openTunnels } from '../state/tunnels';
 import { deleteGroup, deleteServer, moveToNewGroup, newGroup, openServer, renameGroupAsk } from '../state/serverCard';
 import { clipJson, copyJson, openImport, pasteJson } from '../state/importExport';
 import Icon from './Icon.vue';
@@ -69,7 +70,7 @@ function copyHost() {
         <span class="mi-check"><Icon v-if="pane.src === id" n="check" s="s" /></span><span class="lead"><span class="dot" :class="srvState(id)"></span></span>{{ srvBy(id)!.code }}<span class="mi-note">{{ srvBy(id)!.description }}</span>
       </button>
       <div class="sep"></div>
-      <button class="mi" @click="act(() => openPalette(d.i))"><span class="mi-check"></span>{{ tr('Все серверы…') }}<span class="mi-note">{{ kbd('Ctrl K') }}</span></button>
+      <button class="mi" @click="act(() => openPalette(d.i))"><span class="mi-check"></span>{{ tr('Все серверы') }}<span class="mi-note">{{ kbd('Ctrl K') }}</span></button>
     </template>
 
     <template v-else-if="menu.key === 'user' && pane && srv">
@@ -79,8 +80,8 @@ function copyHost() {
         <span class="mi-note">{{ u.key === 'auto' ? tr('ключ: авто') : u.key }}{{ srv.defaultUser === u.name ? ' · ' + tr('по умолчанию') : '' }}</span>
       </button>
       <div class="sep"></div>
-      <button class="mi" @click="act(() => openServer(srv!.id, true))"><span class="mi-check"><Icon n="plus" s="s" /></span>{{ tr('Добавить пользователя…') }}</button>
-      <button class="mi" @click="act(() => openServer(srv!.id))"><span class="mi-check"></span>{{ tr('Изменить сервер…') }}</button>
+      <button class="mi" @click="act(() => openServer(srv!.id, true))"><span class="mi-check"><Icon n="plus" s="s" /></span>{{ tr('Добавить пользователя') }}</button>
+      <button class="mi" @click="act(() => openServer(srv!.id))"><span class="mi-check"></span>{{ tr('Изменить сервер') }}</button>
     </template>
 
     <template v-else-if="menu.key === 'cols' && pane">
@@ -103,12 +104,12 @@ function copyHost() {
         <button class="mi" :disabled="!isText(d.name)" @click="act(() => openFile(d.i, entry(), 'edit'))"><span class="mi-check"></span>{{ tr('Редактировать') }}<span class="mi-note">F4</span></button>
       </template>
       <template v-if="!d.drive">
-        <button class="mi" @click="act(() => pickDest(d.i))"><span class="mi-check"></span>{{ tr('Копировать в…') }}</button>
-        <button class="mi" @click="act(() => pickDest(d.i, true))"><span class="mi-check"></span>{{ tr('Переместить в…') }}</button>
+        <button class="mi" @click="act(() => pickDest(d.i))"><span class="mi-check"></span>{{ tr('Копировать в') }}</button>
+        <button class="mi" @click="act(() => pickDest(d.i, true))"><span class="mi-check"></span>{{ tr('Переместить в') }}</button>
         <div class="sep"></div>
         <button class="mi" @click="act(() => startRename(d.i))"><span class="mi-check"></span>{{ tr('Переименовать') }}<span class="mi-note">F2</span></button>
       </template>
-      <button v-if="!isLocal(pane.src)" class="mi" @click="act(() => openChmod(d.i))"><span class="mi-check"></span>{{ tr('Права и владелец…') }}</button>
+      <button v-if="!isLocal(pane.src)" class="mi" @click="act(() => openChmod(d.i))"><span class="mi-check"></span>{{ tr('Права и владелец') }}</button>
       <button class="mi" @click="act(() => copyEntryPath(d.i, d.name))"><span class="mi-check"></span>{{ tr('Копировать путь') }}</button>
       <button v-if="d.dir" class="mi" @click="act(() => termHere(d.i, d.name))"><span class="mi-check"></span>{{ tr('Терминал здесь') }}</button>
       <template v-if="!d.drive">
@@ -130,19 +131,20 @@ function copyHost() {
       <button class="mi" @click="act(() => { ui.focus = 0; setSource(0, menuSrv!.id); })"><span class="mi-check"><Icon n="pl" s="s" class="faint" /></span>{{ tr('Открыть слева') }}</button>
       <button class="mi" @click="act(() => { ui.focus = 1; setSource(1, menuSrv!.id); })"><span class="mi-check"><Icon n="pr" s="s" class="faint" /></span>{{ tr('Открыть справа') }}</button>
       <button class="mi" @click="act(() => openTerm(menuSrv!.id))"><span class="mi-check"><Icon n="term" s="s" class="faint" /></span>{{ tr('Терминал') }}</button>
+      <button class="mi" @click="act(() => openTunnels(menuSrv!.id))"><span class="mi-check"><Icon n="link" s="s" class="faint" /></span>{{ tr('Туннели') }}</button>
       <div class="sep"></div>
-      <button class="mi" @click="act(() => openServer(menuSrv!.id))"><span class="mi-check"></span>{{ tr('Изменить…') }}</button>
+      <button class="mi" @click="act(() => openServer(menuSrv!.id))"><span class="mi-check"></span>{{ tr('Изменить') }}</button>
       <button class="mi mi-sub" :class="{ hl: sub }" @mouseenter="openSub" @click="openSub"><span class="mi-check"></span>{{ tr('Переместить в группу') }}<Icon n="chev" s="s" class="mi-more" /></button>
       <div v-if="sub" ref="subEl" class="menu sub" :class="sub.side" :style="{ top: sub.top + 'px' }">
         <button v-for="g in groupNames()" :key="g" class="mi" :disabled="g === menuSrv.group" @click="act(() => moveServer(menuSrv!.id, g))">
           <span class="mi-check"><Icon v-if="g === menuSrv.group" n="check" s="s" /></span><span class="ell">{{ g }}</span>
         </button>
         <div class="sep"></div>
-        <button class="mi" @click="act(() => moveToNewGroup(menuSrv!.id))"><span class="mi-check"><Icon n="plus" s="s" class="faint" /></span>{{ tr('Новая группа…') }}</button>
+        <button class="mi" @click="act(() => moveToNewGroup(menuSrv!.id))"><span class="mi-check"><Icon n="plus" s="s" class="faint" /></span>{{ tr('Новая группа') }}</button>
       </div>
       <button class="mi" @click="act(copyHost)"><span class="mi-check"></span>{{ tr('Копировать адрес') }}<span class="mi-note">{{ menuSrv.host }}</span></button>
       <button class="mi" :title="tr('Без паролей')" @click="act(() => copyJson({ id: menuSrv!.id }))"><span class="mi-check"></span>{{ tr('Копировать JSON') }}</button>
-      <button v-if="srvState(menuSrv.id) === 'live'" class="mi" @click="act(() => disconnect(menuSrv!.id))"><span class="mi-check"></span>{{ tr('Отключиться') }}</button>
+      <button v-if="srvState(menuSrv.id) === 'live' || activeTunnels.some(r => r.serverId === menuSrv!.id)" class="mi" @click="act(() => disconnect(menuSrv!.id))"><span class="mi-check"></span>{{ tr('Отключиться') }}</button>
       <div class="sep"></div>
       <button class="mi danger" @click="act(() => deleteServer(menuSrv!.id))"><span class="mi-check"></span>{{ tr('Удалить из списка') }}</button>
     </template>
@@ -153,14 +155,14 @@ function copyHost() {
       <template v-if="!ui.search">
         <button class="mi" @click="act(() => toggleGroup(d.name))"><span class="mi-check"><Icon :n="ui.closed[d.name] ? 'chev' : 'chevUp'" s="s" class="faint" /></span>{{ tr(ui.closed[d.name] ? 'Развернуть группу' : 'Свернуть группу') }}</button>
       </template>
-      <button class="mi" @click="act(() => renameGroupAsk(d.name))"><span class="mi-check"></span>{{ tr('Переименовать…') }}</button>
+      <button class="mi" @click="act(() => renameGroupAsk(d.name))"><span class="mi-check"></span>{{ tr('Переименовать') }}</button>
       <div class="sep"></div>
-      <button class="mi" :disabled="emptyGroups.has(d.name)" @click="act(() => openImport('export', d.name))"><span class="mi-check"></span>{{ tr('Экспорт группы…') }}</button>
-      <button class="mi" @click="act(() => openImport('import', d.name))"><span class="mi-check"></span>{{ tr('Импорт в группу…') }}</button>
+      <button class="mi" :disabled="emptyGroups.has(d.name)" @click="act(() => openImport('export', d.name))"><span class="mi-check"></span>{{ tr('Экспорт группы') }}</button>
+      <button class="mi" @click="act(() => openImport('import', d.name))"><span class="mi-check"></span>{{ tr('Импорт в группу') }}</button>
       <button class="mi" :disabled="emptyGroups.has(d.name)" :title="tr('Без паролей')" @click="act(() => copyJson({ group: d.name }))"><span class="mi-check"></span>{{ tr('Копировать JSON') }}</button>
-      <button class="mi" :disabled="!clip" :title="clip ? '' : tr('В буфере нет JSON серверов')" @click="act(() => pasteJson(d.name))"><span class="mi-check"></span>{{ tr('Вставить из буфера…') }}</button>
+      <button class="mi" :disabled="!clip" :title="clip ? '' : tr('В буфере нет JSON серверов')" @click="act(() => pasteJson(d.name))"><span class="mi-check"></span>{{ tr('Вставить из буфера') }}</button>
       <div class="sep"></div>
-      <button class="mi danger" @click="act(() => deleteGroup(d.name))"><span class="mi-check"></span>{{ tr('Удалить группу…') }}</button>
+      <button class="mi danger" @click="act(() => deleteGroup(d.name))"><span class="mi-check"></span>{{ tr('Удалить группу') }}</button>
     </template>
 
     <template v-else-if="menu.key === 'add'">
@@ -183,7 +185,7 @@ function copyHost() {
       </template>
       <div class="sep"></div>
       <button class="mi" :title="tr('Все серверы, без паролей')" @click="act(() => copyJson(null))"><span class="mi-check"></span>{{ tr('Копировать JSON') }}</button>
-      <button class="mi" :disabled="!clip" :title="clip ? '' : tr('В буфере нет JSON серверов')" @click="act(() => pasteJson())"><span class="mi-check"></span>{{ tr('Вставить из буфера…') }}</button>
+      <button class="mi" :disabled="!clip" :title="clip ? '' : tr('В буфере нет JSON серверов')" @click="act(() => pasteJson())"><span class="mi-check"></span>{{ tr('Вставить из буфера') }}</button>
     </template>
   </div>
 </template>

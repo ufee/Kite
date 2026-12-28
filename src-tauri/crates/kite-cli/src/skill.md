@@ -41,6 +41,24 @@ not for you: do not look for other ways in.
 "description":"…","users":[{"name":"deploy","default":true}]}]}`. Codes are new short names
 (letters, digits, dashes); the group must already exist.
 
+## Local TCP tunnels
+
+With the person's approval, use a stable server id and choose **one** start form:
+
+```sh
+kite-cli servers --json
+kite-cli tunnel list --id <id>
+kite-cli tunnel start --id <id> --local-port 0 --remote-host 127.0.0.1 --remote-port 5432
+kite-cli tunnel start --id <id> --preset <preset-id>
+kite-cli tunnel stop <tunnel-id>
+```
+
+Keep the foreground process alive, use the actual loopback address and port printed as JSON,
+then stop your CLI run from a second process. Other local processes can reach the port too.
+The destination is relative to the final SSH server. Never assume a command grant allows a
+tunnel or work around a refusal. MCP equivalents: `list_tunnels`, `start_tunnel`, `stop_tunnel`;
+the MCP session owns its runs.
+
 ## Exit codes
 
 The remote command's own code, or: 124 timed out, 130 stopped by the person, 2 bad usage,

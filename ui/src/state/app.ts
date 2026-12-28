@@ -7,6 +7,7 @@ import { logPush, logUpdate, log } from './log';
 import { initServers, loadServers, sessions } from './servers';
 import { initPanes, panes, setSource } from './panes';
 import { initQueue } from './queue';
+import { initTunnels } from './tunnels';
 import { initAi } from './ai';
 import { initTerms, prewarmLocal } from './terms';
 import { restoreLog, restoreSession, startPersist, type SessionFile } from './persist';
@@ -58,6 +59,7 @@ export async function initApp(session: SessionFile | null) {
   initPanes();
   syncSettings();
   await loadServers();
+  initTunnels();
   const demo = backend.kind === 'mock' && !session;
   if (demo) backend.seedDemo?.();
   const [tail, live] = await Promise.all([backend.logTail(), backend.sshSessions()]);

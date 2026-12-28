@@ -40,10 +40,24 @@ pub async fn servers_load(store: State<'_, Arc<Store>>) -> Res<Option<ServerConf
 }
 
 #[tauri::command]
-pub async fn servers_save(store: State<'_, Arc<Store>>, cfg: ServerConfig) -> Res<()> {
-    let store = store.inner().clone();
-    blocking(move || store.save_servers(&cfg)).await
+pub async fn servers_save(agent: State<'_, Arc<crate::agent::Agent>>, cfg: ServerConfig, rename: Option<(String,String)>) -> Res<()> {
+    let agent = agent.inner().clone();
+    blocking(move || agent.save_servers(cfg,rename)).await
 }
+
+type Tunnels<'a> = State<'a, Arc<crate::tunnel::TunnelManager>>;
+
+#[tauri::command]
+pub fn tunnel_list(tunnels: Tunnels<'_>) -> Vec<crate::tunnel::Status> { tunnels.list() }
+
+#[tauri::command]
+pub fn tunnel_start(tunnels: Tunnels<'_>, server: String, preset: String) -> Res<()> {
+    tunnels.start(&server, crate::tunnel::Source::Preset(&preset), None).map(|_| ())
+}
+
+#[tauri::command]
+pub async fn tunnel_stop(tunnels: Tunnels<'_>, id: String) -> Res<()> { tunnels.stop(&id,false).await }
+
 
 /// The tray icon on or off, with the menu in the UI's language. Sync: the tray lives on the main thread.
 /// Windows only for now; elsewhere the UI does not offer it and this does nothing.
