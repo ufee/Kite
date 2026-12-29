@@ -1,5 +1,14 @@
 # Changelog
 
+## v26.12.14
+
+Reach a private service through a local SSH tunnel in Kite, `kite-cli` or MCP.
+
+- Right-click a server and choose **Tunnels** to save a TCP destination and start forwarding through the server’s SSH route, including jump hosts. Set the local port to `0` to pick a free port on each start.
+- Kite listens only on `127.0.0.1`. Other programs on this computer can use the port. Click the active address to copy it, or open the status bar’s tunnel list to stop a tunnel.
+- `kite-cli tunnel` and MCP can list, start and stop temporary tunnels. Access is off by default. Allow it separately for each group in **Settings → AI agents → Tunnels**.
+- Tunnel presets stay on this computer and are not exported. Back up `servers.json` before downgrading: older versions can drop presets when saving.
+
 ## v26.12.13
 
 Kite installs the SSH key you selected and lets you save a server even when it is offline.
